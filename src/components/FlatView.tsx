@@ -332,7 +332,12 @@ function Sheet({
               <span
                 key={`mark-${panel.id}`}
                 className={`panel-mark ${mark ? "role-mark" : ""}`}
-                style={cell(panel)}
+                style={
+                  {
+                    ...cell(panel),
+                    "--mark-w": (panel.w_mm / format.trim_w_mm) * 100,
+                  } as CSSProperties
+                }
               >
                 {panel.reading_index + 1}
                 {mark && <em>{mark}</em>}

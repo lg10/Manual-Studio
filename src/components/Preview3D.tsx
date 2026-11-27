@@ -1,4 +1,10 @@
-import { useRef, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import type { BindingKind, Panel, PanelRole, Project } from "../types";
 import { BINDING_LABELS, formatPages, isBook, panelsOn } from "../types";
 import { useCanvasZoom } from "../useCanvasZoom";
@@ -6,6 +12,7 @@ import { useCanvasZoom } from "../useCanvasZoom";
 const STAGE_WIDTH = 640;
 const DEFAULT_YAW = -24;
 const DEFAULT_PITCH = 14;
+const PITCH_LIMIT = 80;
 
 interface Cell {
   inside: Panel;
@@ -27,12 +34,49 @@ export default function Preview3D({
   onZoom: (next: number) => void;
 }) {
   const [progress, setProgress] = useState(0);
-  const [yaw, setYaw] = useState(DEFAULT_YAW);
-  const [pitch, setPitch] = useState(DEFAULT_PITCH);
-  const [dragging, setDragging] = useState(false);
-  const drag = useRef<{ x: number; y: number } | null>(null);
+  // 视图状态放在 ref 里直接改样式：拖动平移时不做 React 重渲染，画面才能跟手。
+  const view = useRef({ yaw: DEFAULT_YAW, pitch: DEFAULT_PITCH, x: 0, y: 0 });
+  // 角度的 React 镜像，只用来驱动下方旋转滑杆的位置。
+  const [angles, setAngles] = useState({ yaw: DEFAULT_YAW, pitch: DEFAULT_PITCH });
+  const orbitRef = useRef<HTMLDivElement | null>(null);
+  const frame = useRef(0);
+  const drag = useRef<{ px: number; py: number; ox: number; oy: number } | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   useCanvasZoom(scrollRef, zoom, onZoom, ".preview-frame");
+
+  const paint = () => {
+    const el = orbitRef.current;
+    if (!el) return;
+    const { yaw, pitch, x, y } = view.current;
+    el.style.transform = `translate3d(${x}px, ${y}px, 0) rotateX(${pitch}deg) rotateY(${yaw}deg)`;
+  };
+  useLayoutEffect(paint);
+
+  const releaseFrame = () => {
+    if (frame.current) {
+      cancelAnimationFrame(frame.current);
+      frame.current = 0;
+    }
+  };
+
+  const resetView = () => {
+    view.current = { yaw: DEFAULT_YAW, pitch: DEFAULT_PITCH, x: 0, y: 0 };
+    setAngles({ yaw: DEFAULT_YAW, pitch: DEFAULT_PITCH });
+    const el = orbitRef.current;
+    if (!el) return;
+    el.style.transition = "transform 220ms cubic-bezier(0.2, 0.7, 0.3, 1)";
+    paint();
+    window.setTimeout(() => {
+      if (orbitRef.current) orbitRef.current.style.transition = "";
+    }, 240);
+  };
+
+  const rotateTo = (axis: "yaw" | "pitch", value: number) => {
+    view.current[axis] = value;
+    setAngles((prev) => ({ ...prev, [axis]: value }));
+    if (orbitRef.current) orbitRef.current.style.transition = "none";
+    paint();
+  };
 
   const format = project.format;
   const kind = format.fold.kind ?? "CFold";
@@ -272,7 +316,10 @@ export default function Preview3D({
       w: panel.w_mm * pxPerMm,
     }));
     body = pleatStage(cells, height, fold, () => -1);
-    if (cells.length > 0) pivotX = cells[0].w / 2;
+    if (cells.length > 0) {
+      // 展开时绕整幅中心转，收拢后绕叠好的卡片中心转。
+      pivotX = STAGE_WIDTH * (0.5 - 0.5 * fold) + (cells[0].w / 2) * fold;
+    }
     note =
       "宝塔折：三块依次向内收叠，宽度逐层递减（内窄外宽），避免折后鼓包。";
   } else if (kind === "Accordion" || kind === "ParallelFold") {
@@ -283,17 +330,53 @@ export default function Preview3D({
     }));
     const equal = STAGE_WIDTH / inside.length;
     const mapped = cells.map((cell) => ({ ...cell, w: equal }));
-    body = pleatStage(
-      mapped,
-      height,
-      fold,
-      kind === "Accordion" ? (i) => (i % 2 === 1 ? 1 : -1) : () => -1,
-    );
-    if (mapped.length > 0) pivotX = mapped[0].w / 2;
+    const frontCover =
+      outside.find((panel) => panel.role === "FrontCover") ??
+      outside[outside.length - 1];
+    // 合起后的背面是里面纸最右一条的印刷面。
+    const backCover =
+      inside.find((panel) => panel.role === "BackCover") ??
+      inside[inside.length - 1];
+    // 阶数链折满会叠成一张卡，但只露出末端那块的内面，封面永远看不到。
+    // 折到 98% 后整叠已基本叠平，直接换成真正的封面/封底夹层：
+    // 合起后正面是封面、背面是封底，和实物一致。
+    // 折叠链一直收在画布左端，折合过程中把整叠滑向中心，合起时卡片居中。
+    const slide = (fold * (STAGE_WIDTH - equal)) / 2;
+    // 链子收拢后露出的是末块内面，和封面正好相反；换卡那一刻先以背面接上，
+    // 最后 10% 的行程里慢慢翻正——翻面发生在侧看成一条线时，不跳画面。
+    const closeT = Math.min(1, Math.max(0, (fold - 0.9) / 0.1));
+    const closed =
+      fold >= 0.9 ? (
+        <div
+          className="pleat-stage"
+          style={{ width: STAGE_WIDTH, height, transform: `translateX(${slide}px)` }}
+        >
+          <div
+            className="closed-card"
+            style={{ width: equal, height, transform: `rotateY(${(1 - closeT) * 180}deg)` }}
+          >
+            <div className="face-side" style={slice(frontCover, 0, false)} />
+            <div className="face-side reverse" style={slice(backCover, 1, false)} />
+          </div>
+        </div>
+      ) : null;
+    body =
+      closed ??
+      pleatStage(
+        mapped,
+        height,
+        fold,
+        kind === "Accordion" ? (i) => (i % 2 === 1 ? 1 : -1) : () => -1,
+        slide,
+      );
+    if (mapped.length > 0) {
+      pivotX =
+        STAGE_WIDTH * 0.5 * (1 - fold) + (slide + equal / 2) * fold;
+    }
     note =
       kind === "Accordion"
-        ? `风琴折：每面 ${outside.length} 块等宽画板交替山折与谷折，全部折合后叠成一叠。`
-        : `平行折：每面 ${outside.length} 块等宽画板同方向连续折，折合后呈手风琴叠。`;
+        ? `风琴折：封面在外侧最右，封底是里面纸最右一条；全部折合后正面封面、背面封底。`
+        : `平行折：每面 ${outside.length} 块等宽画板同方向连续折，折合后封面朝外，背面是里面纸右端一条。`;
   } else {
     const pick = (panels: Panel[], role: PanelRole) =>
       panels.find((panel) => panel.role === role);
@@ -363,6 +446,7 @@ export default function Preview3D({
     cellHeight: number,
     amount: number,
     sign: (index: number) => number,
+    offsetX = 0,
   ): ReactNode {
     const count = cells.length;
     if (count === 0) return null;
@@ -394,7 +478,14 @@ export default function Preview3D({
       );
     };
     return (
-      <div className="pleat-stage" style={{ width: STAGE_WIDTH, height: cellHeight }}>
+      <div
+        className="pleat-stage"
+        style={{
+          width: STAGE_WIDTH,
+          height: cellHeight,
+          transform: offsetX ? `translateX(${offsetX}px)` : undefined,
+        }}
+      >
         <div className="pleat-root" style={{ width: cells[0].w, height: cellHeight }}>
           {chain(0)}
         </div>
@@ -403,58 +494,97 @@ export default function Preview3D({
   }
 
   return (
-    <div className="preview-wrap" ref={scrollRef}>
-      <div className="preview-frame" style={{ zoom }}>
-        <div
-          className="orbit-viewport"
-          style={{ height: stageHeight }}
-          onPointerDown={(event) => {
-            if (event.button !== 0) return;
-            drag.current = { x: event.clientX, y: event.clientY };
-            setDragging(true);
-            event.currentTarget.setPointerCapture(event.pointerId);
-          }}
-          onPointerMove={(event) => {
-            const last = drag.current;
-            if (!last) return;
-            const dx = event.clientX - last.x;
-            const dy = event.clientY - last.y;
-            drag.current = { x: event.clientX, y: event.clientY };
-            setYaw((value) => value + dx * 0.45);
-            setPitch((value) => Math.max(-75, Math.min(75, value + dy * 0.35)));
-          }}
-          onPointerUp={() => {
-            drag.current = null;
-            setDragging(false);
-          }}
-          onPointerCancel={() => {
-            drag.current = null;
-            setDragging(false);
-          }}
-          onDoubleClick={() => {
-            setYaw(DEFAULT_YAW);
-            setPitch(DEFAULT_PITCH);
-          }}
-        >
+    <div className="preview-wrap">
+      <div className="preview-scroll" ref={scrollRef}>
+        <div className="preview-frame" style={{ zoom }}>
           <div
-            className={`orbit ${dragging ? "dragging" : ""}`}
-            style={{
-              transform: `rotateX(${pitch}deg) rotateY(${yaw}deg)`,
-              transformOrigin: pivotX != null ? `${pivotX}px 50%` : undefined,
+            className="orbit-viewport"
+            style={{ height: stageHeight }}
+            onPointerDown={(event) => {
+              if (event.button !== 0) return;
+              drag.current = {
+                px: event.clientX,
+                py: event.clientY,
+                ox: view.current.x,
+                oy: view.current.y,
+              };
+              if (orbitRef.current) orbitRef.current.style.transition = "none";
+              event.currentTarget.setPointerCapture(event.pointerId);
             }}
+            onPointerMove={(event) => {
+              const last = drag.current;
+              if (!last) return;
+              // 无限画布：指针怎么走，样张就怎么挪，位移和指针 1:1。
+              view.current.x = last.ox + (event.clientX - last.px);
+              view.current.y = last.oy + (event.clientY - last.py);
+              if (!frame.current) {
+                frame.current = requestAnimationFrame(() => {
+                  frame.current = 0;
+                  paint();
+                });
+              }
+            }}
+            onPointerUp={() => {
+              drag.current = null;
+              releaseFrame();
+              paint();
+            }}
+            onPointerCancel={() => {
+              drag.current = null;
+              releaseFrame();
+              paint();
+            }}
+            onDoubleClick={resetView}
           >
-            {body}
-          </div>
-          <span className="orbit-hint">拖动旋转 · 双击复位</span>
-          {!textures && loading && (
-            <div className="preview-loading">
-              <span className="spinner" />
-              <strong>正在生成 3D 样张…</strong>
-              <span>排版完成后即可拖动旋转</span>
+            <div
+              className="orbit"
+              ref={orbitRef}
+              style={{
+                transformOrigin: pivotX != null ? `${pivotX}px 50%` : undefined,
+              }}
+            >
+              {body}
             </div>
-          )}
+            {!textures && loading && (
+              <div className="preview-loading">
+                <span className="spinner" />
+                <strong>正在生成 3D 样张…</strong>
+                <span>排版完成后即可拖动查看</span>
+              </div>
+            )}
+          </div>
         </div>
       </div>
+
+      <div className="orbit-controls">
+        <span className="orbit-axis">水平</span>
+        <input
+          type="range"
+          min={-180}
+          max={180}
+          step={1}
+          value={angles.yaw}
+          onPointerDown={(event) => event.stopPropagation()}
+          onChange={(event) => rotateTo("yaw", Number(event.target.value))}
+        />
+        <span className="mono">{Math.round(angles.yaw)}°</span>
+        <span className="orbit-axis">俯仰</span>
+        <input
+          type="range"
+          min={-PITCH_LIMIT}
+          max={PITCH_LIMIT}
+          step={1}
+          value={angles.pitch}
+          onPointerDown={(event) => event.stopPropagation()}
+          onChange={(event) => rotateTo("pitch", Number(event.target.value))}
+        />
+        <span className="mono">{Math.round(angles.pitch)}°</span>
+        <button className="orbit-reset" onClick={resetView}>
+          <RotateIcon />
+          复位
+        </button>
+      </div>
+      <span className="orbit-hint">拖动画布移动样张 · 双击复位</span>
 
       {slider && (
         <div className="fold-controls">
@@ -476,6 +606,21 @@ export default function Preview3D({
       )}
       <p className="fold-note">{note}</p>
     </div>
+  );
+}
+
+function RotateIcon() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true">
+      <path
+        d="M13 8a5 5 0 1 1-1.6-3.7M13 2.6v3.2h-3.2"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
   );
 }
 

@@ -19,8 +19,14 @@ import {
 import {
   addProject,
   createProject,
+  deleteGroup,
   newId,
-  removeProject,
+  purgeFromTrash,
+  renameGroup,
+  restoreFromTrash,
+  trashDaysLeft,
+  trashProject,
+  type Group,
   type Workspace,
 } from "../workspace";
 import FormatDiagram from "./FormatDiagram";
@@ -60,8 +66,16 @@ export default function Home({
 }) {
   const [groupName, setGroupName] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+  const [editingGroup, setEditingGroup] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    onConfirm: () => void;
+  } | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
+
+  const trash = workspace.trash ?? [];
 
   const totalProjects = workspace.groups.reduce(
     (count, group) => count + group.projects.length,
@@ -205,21 +219,32 @@ export default function Home({
     onOpen(draft.groupId, projectId, project);
   };
 
-  const remove = (groupId: string, projectId: string) => {
-    if (pendingDelete !== projectId) {
-      setPendingDelete(projectId);
-      return;
-    }
-    onChange(removeProject(workspace, groupId, projectId));
-    setPendingDelete(null);
+  const askDeleteProject = (group: Group, projectId: string) => {
+    const item = group.projects.find((entry) => entry.id === projectId);
+    if (!item) return;
+    const title = item.project.meta.title || item.name;
+    setConfirm({
+      title: "删除说明书？",
+      message: `「${title}」将移入垃圾箱，30 天后自动删除，期间可以恢复。`,
+      confirmLabel: "移入垃圾箱",
+      onConfirm: () => {
+        onChange(trashProject(workspace, group.id, projectId));
+        setConfirm(null);
+      },
+    });
+  };
+
+  const removeGroup = (group: Group) => {
+    setEditingGroup(null);
+    onChange(deleteGroup(workspace, group.id));
   };
 
   const now = useMemo(() => Date.now(), [workspace]);
 
   return (
     <div className="home">
-      <header className="topbar" data-tauri-drag-region>
-        <div className="brand" data-tauri-drag-region>
+      <header className="topbar" data-tauri-drag-region="deep">
+        <div className="brand">
           <img className="mark" src={logo} alt="" draggable={false} />
           <div>
             <strong>Manual Studio</strong>
@@ -251,7 +276,17 @@ export default function Home({
           <section className="group" key={group.id}>
             <div className="group-head">
               <div>
-                <h2>{group.name}</h2>
+                <div className="group-title">
+                  <h2>{group.name}</h2>
+                  <button
+                    className="mini group-edit"
+                    data-tip="编辑分组名称或删除分组"
+                    aria-label="编辑分组"
+                    onClick={() => setEditingGroup(group.id)}
+                  >
+                    ✎ 编辑
+                  </button>
+                </div>
                 <span>{group.projects.length} 份说明书</span>
               </div>
               <button className="ghost" onClick={() => startDraft(group.id)}>
@@ -292,13 +327,13 @@ export default function Home({
                       <div className="project-foot">
                         <span>{new Date(item.updated || now).toLocaleDateString("zh-CN")}</span>
                         <button
-                          className={`mini ${pendingDelete === item.id ? "danger" : ""}`}
+                          className="mini"
                           onClick={(event) => {
                             event.stopPropagation();
-                            remove(group.id, item.id);
+                            askDeleteProject(group, item.id);
                           }}
                         >
-                          {pendingDelete === item.id ? "确认删除" : "删除"}
+                          删除
                         </button>
                       </div>
                     </article>
@@ -327,6 +362,59 @@ export default function Home({
             </button>
           </div>
         </section>
+
+        {trash.length > 0 && (
+          <section className="group group-trash">
+            <div className="group-head">
+              <div>
+                <div className="group-title">
+                  <h2>垃圾箱</h2>
+                  <span className="trash-note">30 天后自动清理</span>
+                </div>
+                <span>{trash.length} 份说明书</span>
+              </div>
+            </div>
+            <div className="trash-list">
+              {trash.map((item) => (
+                <div className="trash-row" key={item.id}>
+                  <div className="trash-info">
+                    <strong>{item.project.meta.title || item.name}</strong>
+                    <span>
+                      {item.from_group ? `${item.from_group} · ` : ""}
+                      剩 {trashDaysLeft(item)} 天
+                    </span>
+                  </div>
+                  <div className="trash-actions">
+                    <button
+                      className="mini"
+                      onClick={() => onChange(restoreFromTrash(workspace, item.id))}
+                    >
+                      恢复
+                    </button>
+                    <button
+                      className="mini danger"
+                      onClick={() =>
+                        setConfirm({
+                          title: "彻底删除？",
+                          message: `「${
+                            item.project.meta.title || item.name
+                          }」将被永久删除，无法恢复。`,
+                          confirmLabel: "彻底删除",
+                          onConfirm: () => {
+                            onChange(purgeFromTrash(workspace, item.id));
+                            setConfirm(null);
+                          },
+                        })
+                      }
+                    >
+                      彻底删除
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
       </main>
 
       {draft && (
@@ -669,6 +757,32 @@ export default function Home({
         </div>
       )}
 
+      {(() => {
+        const group = editingGroup
+          ? workspace.groups.find((item) => item.id === editingGroup)
+          : null;
+        if (!group) return null;
+        return (
+          <GroupDialog
+            key={group.id}
+            group={group}
+            onRename={(name) => {
+              onChange(renameGroup(workspace, group.id, name));
+              setEditingGroup(null);
+            }}
+            onDelete={() => removeGroup(group)}
+            onClose={() => setEditingGroup(null)}
+          />
+        );
+      })()}
+
+      {confirm && (
+        <ConfirmDialog
+          {...confirm}
+          onClose={() => setConfirm(null)}
+        />
+      )}
+
       {libraryOpen && (
         <AssetLibrary
           workspace={workspace}
@@ -684,6 +798,125 @@ export default function Home({
           onClose={() => setLibraryOpen(false)}
         />
       )}
+    </div>
+  );
+}
+
+function GroupDialog({
+  group,
+  onRename,
+  onDelete,
+  onClose,
+}: {
+  group: Group;
+  onRename: (name: string) => void;
+  onDelete: () => void;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState(group.name);
+  const [confirming, setConfirming] = useState(false);
+  const trimmed = name.trim();
+  const valid = trimmed.length > 0 && trimmed !== group.name;
+
+  const save = () => {
+    if (valid) onRename(trimmed);
+  };
+
+  return (
+    <div className="modal-mask" onClick={onClose}>
+      <div className="modal modal-group" onClick={(event) => event.stopPropagation()}>
+        <div className="modal-head">
+          <div>
+            <h2>编辑分组</h2>
+            <p className="modal-sub">{group.projects.length} 份说明书</p>
+          </div>
+          <button className="mini" onClick={onClose}>
+            关闭
+          </button>
+        </div>
+
+        <div className="modal-row">
+          <label>分组名</label>
+          <input
+            autoFocus
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") save();
+            }}
+          />
+        </div>
+
+        <div className="modal-actions">
+          <button className="ghost" onClick={onClose}>
+            取消
+          </button>
+          <button className="primary" onClick={save} disabled={!valid}>
+            保存名称
+          </button>
+        </div>
+
+        <div className="danger-zone">
+          <div>
+            <strong>删除分组</strong>
+            <p>
+              分组内 {group.projects.length} 份说明书将进入垃圾箱，30 天后自动删除。
+            </p>
+          </div>
+          {confirming ? (
+            <div className="danger-confirm">
+              <span>确认删除「{group.name}」？</span>
+              <div>
+                <button className="ghost" onClick={() => setConfirming(false)}>
+                  取消
+                </button>
+                <button className="primary danger" onClick={onDelete}>
+                  确认删除分组
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button className="ghost danger-ghost" onClick={() => setConfirming(true)}>
+              删除分组
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ConfirmDialog({
+  title,
+  message,
+  confirmLabel,
+  onConfirm,
+  onClose,
+}: {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <div className="modal-mask" onClick={onClose}>
+      <div className="modal modal-confirm" onClick={(event) => event.stopPropagation()}>
+        <div className="modal-head">
+          <div>
+            <h2>{title}</h2>
+            <p className="modal-sub">{message}</p>
+          </div>
+        </div>
+        <div className="modal-actions">
+          <button className="ghost" onClick={onClose}>
+            取消
+          </button>
+          <button className="primary danger" onClick={onConfirm}>
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

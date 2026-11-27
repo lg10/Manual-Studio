@@ -34,20 +34,27 @@ export interface Preset {
   format: Format;
 }
 
+export interface TrashedProject extends StoredProject {
+  /** 进入垃圾箱的时间戳（ms）。 */
+  deleted_at: number;
+  /** 删除时所在的分组名，恢复时优先放回同名分组。 */
+  from_group?: string;
+}
+
 export interface Workspace {
   groups: Group[];
   presets: Preset[];
   /** 资源库：按说明书分组，跨组可选。 */
   assets: Asset[];
+  /** 垃圾箱：删除的说明书写明保留期限。 */
+  trash?: TrashedProject[];
 }
 
-export function assetCategory(asset: Asset, workspace: Workspace): string {
-  if (!asset.project_id) return "未分组";
-  for (const group of workspace.groups) {
-    const hit = group.projects.find((item) => item.id === asset.project_id);
-    if (hit) return hit.name;
-  }
-  return "未分组";
+export const TRASH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+export function trashDaysLeft(item: TrashedProject): number {
+  const elapsed = Date.now() - (item.deleted_at ?? Date.now());
+  return Math.max(0, Math.ceil((TRASH_TTL_MS - elapsed) / (24 * 60 * 60 * 1000)));
 }
 
 export function newId(): string {
@@ -110,13 +117,14 @@ function equalStrips(trimW: number, perFace: number, alternating: boolean) {
   const k = Math.max(2, Math.min(16, Math.round(perFace)));
   const w = trimW / k;
   const panels: Panel[] = [];
+  // 风琴折合起后外面纸右端（阅读 1）朝外是封面；背面是里面纸最右一条（阅读 2k，即 10）。
   for (let i = 0; i < k; i++) {
-    const role: PanelRole =
-      i === 0 ? "BackCover" : i + 1 === k ? "FrontCover" : "Page";
-    panels.push(strip(i, role, "Outside", i * w, w, i));
+    const role: PanelRole = i + 1 === k ? "FrontCover" : "Page";
+    panels.push(strip(i, role, "Outside", i * w, w, k - 1 - i));
   }
   for (let i = 0; i < k; i++) {
-    panels.push(strip(k + i, "Page", "Inside", i * w, w, 2 * k - 1 - i));
+    const role: PanelRole = i + 1 === k ? "BackCover" : "Page";
+    panels.push(strip(k + i, role, "Inside", i * w, w, k + i));
   }
   const hinges: Hinge[] = [];
   for (let i = 1; i < k; i++) {
@@ -459,11 +467,68 @@ export function applyFormat(project: Project, format: Format): Project {
   return { ...project, format, panels, backgrounds };
 }
 
+/**
+ * 校正风琴折/平行折的封面封底：封面是外面纸最右一条，封底是里面纸最右一条
+ * （合起时朝外的那两面）。旧版曾把封底放在外面纸最左一条，载入时迁移过来。
+ */
+function restoreStripRoles(kind: FoldKind, panels: Panel[]): Panel[] {
+  if (kind !== "Accordion" && kind !== "ParallelFold") return panels;
+  const ordered = (side: "Outside" | "Inside") =>
+    panels
+      .filter((panel) => panel.side === side)
+      .sort((a, b) => a.x_mm - b.x_mm || a.id - b.id);
+  const outside = ordered("Outside");
+  const inside = ordered("Inside");
+  if (outside.length < 2 || inside.length < 2) return panels;
+  const front = outside[outside.length - 1];
+  const back = inside[inside.length - 1];
+  const settled =
+    panels.find((panel) => panel.role === "FrontCover")?.id === front.id &&
+    panels.find((panel) => panel.role === "BackCover")?.id === back.id &&
+    panels.filter((panel) => panel.role !== "Page").length === 2;
+  if (settled) return panels;
+  return panels.map((panel) => {
+    const role: PanelRole =
+      panel.id === front.id ? "FrontCover" : panel.id === back.id ? "BackCover" : "Page";
+    return panel.role === role ? panel : { ...panel, role };
+  });
+}
+
+/**
+ * 风琴折/平行折的阅读序号沿折条排：封面（外右）为 1 向左递增，内侧从左到右续排。
+ * 旧版按外侧从左到右编号并让内侧倒序，载入时按几何重排。
+ */
+function renumberStrip(kind: FoldKind, panels: Panel[]): Panel[] {
+  if (kind !== "Accordion" && kind !== "ParallelFold") return panels;
+  const ordered = (side: "Outside" | "Inside") =>
+    panels
+      .filter((panel) => panel.side === side)
+      .sort((a, b) => a.x_mm - b.x_mm || a.id - b.id);
+  const outside = ordered("Outside");
+  const inside = ordered("Inside");
+  const k = outside.length;
+  const readings = new Map<number, number>();
+  outside.forEach((panel, i) => readings.set(panel.id, k - 1 - i));
+  inside.forEach((panel, i) => readings.set(panel.id, k + i));
+  if (panels.every((panel) => readings.get(panel.id) === panel.reading_index)) {
+    return panels;
+  }
+  return panels.map((panel) => ({
+    ...panel,
+    reading_index: readings.get(panel.id) ?? panel.reading_index,
+  }));
+}
+
 function normalizeFormat(format: Format): Format {
   const fold = format.fold ?? { name: "荷包折", panels: [], hinges: [] };
   const kind: FoldKind =
     fold.kind ??
     (fold.panels?.some((panel) => panel.role === "Page") ? "Accordion" : "CFold");
+  const panels = (fold.panels ?? []).map((panel) => ({
+    ...panel,
+    y_mm: panel.y_mm ?? 0,
+    h_mm: panel.h_mm ?? 0,
+  }));
   return {
     ...format,
     kind: format.kind ?? (kind === "Book" ? "Booklet" : "Leaflet"),
@@ -473,11 +538,7 @@ function normalizeFormat(format: Format): Format {
     fold: {
       ...fold,
       kind,
-      panels: (fold.panels ?? []).map((panel) => ({
-        ...panel,
-        y_mm: panel.y_mm ?? 0,
-        h_mm: panel.h_mm ?? 0,
-      })),
+      panels: renumberStrip(kind, restoreStripRoles(kind, panels)),
       hinges: (fold.hinges ?? []).map((hinge) => ({
         ...hinge,
         y_mm: hinge.y_mm ?? 0,
@@ -513,6 +574,7 @@ function normalizeProject(project: Project): Project {
 }
 
 export function normalizeWorkspace(workspace: Workspace): Workspace {
+  const now = Date.now();
   return {
     groups: (workspace.groups ?? []).map((group) => ({
       id: group.id ?? newId(),
@@ -527,6 +589,12 @@ export function normalizeWorkspace(workspace: Workspace): Workspace {
       format: normalizeFormat(preset.format),
     })),
     assets: workspace.assets ?? [],
+    trash: (workspace.trash ?? [])
+      .filter((item) => now - (item.deleted_at ?? now) < TRASH_TTL_MS)
+      .map((item) => ({
+        ...item,
+        project: item.project ? normalizeProject(item.project) : item.project,
+      })),
   };
 }
 
@@ -544,6 +612,7 @@ export function seedWorkspace(sample: Project): Workspace {
     ],
     presets: [],
     assets: [],
+    trash: [],
   };
 }
 
@@ -573,6 +642,101 @@ export function removeProject(
       group.id === groupId
         ? { ...group, projects: group.projects.filter((item) => item.id !== projectId) }
         : group,
+    ),
+  };
+}
+
+export function renameGroup(
+  workspace: Workspace,
+  groupId: string,
+  name: string,
+): Workspace {
+  return {
+    ...workspace,
+    groups: workspace.groups.map((group) =>
+      group.id === groupId ? { ...group, name } : group,
+    ),
+  };
+}
+
+/** 删除分组：分组内说明书全部移入垃圾箱，30 天后自动清理。 */
+export function deleteGroup(workspace: Workspace, groupId: string): Workspace {
+  const group = workspace.groups.find((item) => item.id === groupId);
+  if (!group) return workspace;
+  const now = Date.now();
+  const trashed: TrashedProject[] = group.projects.map((item) => ({
+    ...item,
+    deleted_at: now,
+    from_group: group.name,
+  }));
+  return {
+    ...workspace,
+    groups: workspace.groups.filter((item) => item.id !== groupId),
+    trash: [...(workspace.trash ?? []), ...trashed],
+  };
+}
+
+export function trashProject(
+  workspace: Workspace,
+  groupId: string,
+  projectId: string,
+): Workspace {
+  const group = workspace.groups.find((item) => item.id === groupId);
+  const target = group?.projects.find((item) => item.id === projectId);
+  if (!group || !target) return workspace;
+  return {
+    ...removeProject(workspace, groupId, projectId),
+    trash: [
+      ...(workspace.trash ?? []),
+      { ...target, deleted_at: Date.now(), from_group: group.name },
+    ],
+  };
+}
+
+export function restoreFromTrash(workspace: Workspace, trashId: string): Workspace {
+  const item = (workspace.trash ?? []).find((entry) => entry.id === trashId);
+  if (!item) return workspace;
+  const { deleted_at: _deleted, from_group: _from, ...stored } = item;
+  const target =
+    workspace.groups.find((group) => group.name === item.from_group) ??
+    workspace.groups[0];
+  let groups = workspace.groups;
+  if (!target) {
+    const created: Group = {
+      id: newId(),
+      name: item.from_group?.trim() || "已恢复",
+      projects: [stored],
+    };
+    groups = [created];
+  } else {
+    groups = workspace.groups.map((group) =>
+      group.id === target.id
+        ? { ...group, projects: [stored, ...group.projects] }
+        : group,
+    );
+  }
+  return {
+    ...workspace,
+    groups,
+    trash: (workspace.trash ?? []).filter((entry) => entry.id !== trashId),
+  };
+}
+
+export function purgeFromTrash(workspace: Workspace, trashId: string): Workspace {
+  return {
+    ...workspace,
+    trash: (workspace.trash ?? []).filter((entry) => entry.id !== trashId),
+  };
+}
+
+export function pruneTrash(
+  workspace: Workspace,
+  now = Date.now(),
+): Workspace {
+  return {
+    ...workspace,
+    trash: (workspace.trash ?? []).filter(
+      (item) => now - (item.deleted_at ?? now) < TRASH_TTL_MS,
     ),
   };
 }

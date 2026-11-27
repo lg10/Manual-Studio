@@ -1,6 +1,7 @@
 use base64::Engine;
 use manual_core::model::Project;
 use manual_core::render::{self, RenderMode};
+use tauri::Emitter;
 
 #[tauri::command]
 fn load_sample() -> Result<String, String> {
@@ -262,19 +263,94 @@ mod tests {
     }
 }
 
+#[tauri::command]
+fn window_is_transparent(app: tauri::AppHandle) -> bool {
+    app.config()
+        .app
+        .windows
+        .iter()
+        .find(|window| window.label == "main")
+        .map(|window| window.transparent)
+        .unwrap_or(false)
+}
+
+/// macOS 顶部菜单：应用菜单带自定义“关于”面板，“检查更新”先发事件给前端占位。
+#[cfg(target_os = "macos")]
+fn build_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{AboutMetadataBuilder, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+
+    let version = app.package_info().version.to_string();
+    let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/128x128@2x.png")).ok();
+    let about = AboutMetadataBuilder::new()
+        .name(Some("Manual Studio"))
+        .version(Some(version))
+        .copyright(Some("© 2026 SeerRun"))
+        .credits(Some("说明书版式编辑器\n自动更新将在后续版本接入"))
+        .icon(icon)
+        .build();
+
+    let check_updates = MenuItemBuilder::new("检查更新…")
+        .id("check-updates")
+        .build(app)?;
+
+    let app_menu = SubmenuBuilder::new(app, "Manual Studio")
+        .about_with_text("关于 Manual Studio", Some(about))
+        .item(&check_updates)
+        .separator()
+        .services_with_text("服务")
+        .separator()
+        .hide_with_text("隐藏 Manual Studio")
+        .hide_others_with_text("隐藏其他")
+        .show_all_with_text("显示全部")
+        .separator()
+        .quit_with_text("退出 Manual Studio")
+        .build()?;
+
+    let edit_menu = SubmenuBuilder::new(app, "编辑")
+        .undo_with_text("撤销")
+        .redo_with_text("重做")
+        .separator()
+        .cut_with_text("剪切")
+        .copy_with_text("复制")
+        .paste_with_text("粘贴")
+        .select_all_with_text("全选")
+        .build()?;
+
+    let window_menu = SubmenuBuilder::new(app, "窗口")
+        .minimize_with_text("最小化")
+        .maximize_with_text("缩放")
+        .separator()
+        .close_window_with_text("关闭窗口")
+        .build()?;
+
+    MenuBuilder::new(app)
+        .item(&app_menu)
+        .item(&edit_menu)
+        .item(&window_menu)
+        .build()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .setup(|_app| {
+        .setup(|app| {
             tauri::async_runtime::spawn_blocking(manual_core::render::warm_up);
+            #[cfg(target_os = "macos")]
+            app.set_menu(build_menu(app.handle())?)?;
             Ok(())
+        })
+        .on_menu_event(|app, event| {
+            if event.id() == "check-updates" {
+                let _ = app.emit("menu:check-updates", ());
+            }
         })
         .invoke_handler(tauri::generate_handler![
             load_sample,
             render_sheets,
             export_pdf,
             load_workspace,
-            save_workspace
+            save_workspace,
+            window_is_transparent
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

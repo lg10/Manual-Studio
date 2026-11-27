@@ -149,6 +149,37 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [workspace]);
 
+  useEffect(() => {
+    if (!runningInTauri()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void (async () => {
+      try {
+        const [{ listen }, { getVersion }] = await Promise.all([
+          import("@tauri-apps/api/event"),
+          import("@tauri-apps/api/app"),
+        ]);
+        const stop = await listen("menu:check-updates", async () => {
+          let version = "0.1.0";
+          try {
+            version = await getVersion();
+          } catch {
+            // 取不到版本号时仍提示占位信息
+          }
+          setToast(`当前已是最新版本 ${version}，自动更新将在后续版本接入。`);
+        });
+        if (disposed) stop();
+        else unlisten = stop;
+      } catch {
+        // 菜单事件不可用时保持静默
+      }
+    })();
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
   const renderMode = view === "backdrop" ? "backdrop" : "digital";
 
   useEffect(() => {
@@ -413,6 +444,36 @@ export default function App() {
     setToast(`已保存为新版式：${name}`);
   };
 
+  const renameProject = (title: string) => {
+    if (!active) return;
+    setWorkspace((current) => {
+      if (!current) return current;
+      return {
+        ...current,
+        groups: current.groups.map((group) =>
+          group.id === active.groupId
+            ? {
+                ...group,
+                projects: group.projects.map((item) =>
+                  item.id === active.projectId
+                    ? {
+                        ...item,
+                        name: title.trim() || item.name,
+                        project: {
+                          ...item.project,
+                          meta: { ...item.project.meta, title },
+                        },
+                      }
+                    : item,
+                ),
+              }
+            : group,
+        ),
+      };
+    });
+    setDirty(true);
+  };
+
   const handleExport = async (mode: "digital" | "print") => {
     if (!project) return;
     setExporting(mode);
@@ -425,6 +486,12 @@ export default function App() {
       setExporting(null);
     }
   };
+
+  const toastNode = toast && (
+    <div className="toast" onClick={() => setToast(null)}>
+      {toast}
+    </div>
+  );
 
   if (error) {
     return (
@@ -450,12 +517,15 @@ export default function App() {
 
   if (!project || !active) {
     return (
-      <Home
-        workspace={workspace}
-        theme={theme}
-        onChange={setWorkspace}
-        onOpen={openProject}
-      />
+      <>
+        <Home
+          workspace={workspace}
+          theme={theme}
+          onChange={setWorkspace}
+          onOpen={openProject}
+        />
+        {toastNode}
+      </>
     );
   }
 
@@ -465,7 +535,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <header className="topbar" data-tauri-drag-region>
+      <header className="topbar" data-tauri-drag-region="deep">
         <div className="topbar-actions">
           <button className="ghost" onClick={leaveProject}>
             ← 工作台
@@ -475,7 +545,16 @@ export default function App() {
           </button>
         </div>
         <div className="topbar-meta">
-          <span className="chip title-chip">{project.meta.title}</span>
+          <input
+            className="title-input"
+            value={project.meta.title}
+            aria-label="说明书名称"
+            spellCheck={false}
+            onChange={(event) => renameProject(event.target.value)}
+            onBlur={(event) => {
+              if (!event.target.value.trim()) renameProject("未命名说明书");
+            }}
+          />
           <span className="chip">{format.fold.name}</span>
           <span className="chip">
             {format.trim_w_mm}×{format.trim_h_mm} mm
@@ -523,6 +602,18 @@ export default function App() {
         }`}
       >
         <aside className="rail">
+          <div className="panel-bar">
+            <button
+              className="panel-toggle"
+              data-tip="收起左侧面板"
+              aria-label="收起左侧面板"
+              onClick={() => setRailOpen(false)}
+            >
+              <Chevron dir="left" />
+              收起
+            </button>
+          </div>
+          <div className="rail-body">
           <section>
             <div className="rail-head">
               <h2>版式</h2>
@@ -572,7 +663,7 @@ export default function App() {
             </dl>
           </section>
 
-          <section>
+          <section className="rail-panels">
             <h2>{book ? "页面 · 阅读顺序" : "面板 · 阅读顺序"}</h2>
             <div className="panel-list">
               {[...project.panels]
@@ -606,17 +697,22 @@ export default function App() {
             <h2>{book ? "装订说明" : format.fold.name}</h2>
             <p>{foldNote(format, kind)}</p>
           </section>
+          </div>
         </aside>
 
         <section className="stage">
           <div className="stage-toolbar">
-            <button
-              className={`mini rail-toggle ${railOpen ? "" : "off"}`}
-              onClick={() => setRailOpen((value) => !value)}
-              title={railOpen ? "收起左侧面板" : "展开左侧面板"}
-            >
-              ◧
-            </button>
+            {!railOpen && (
+              <button
+                className="mini panel-expand"
+                data-tip="展开左侧面板"
+                aria-label="展开左侧面板"
+                onClick={() => setRailOpen(true)}
+              >
+                <Chevron dir="right" />
+                展开
+              </button>
+            )}
             <div className="segmented">
               <button
                 className={view === "edit" ? "on" : ""}
@@ -697,13 +793,17 @@ export default function App() {
                     ? "拖动旋转查看 · 双击复位 · ⌘/Ctrl+滚轮缩放"
                     : "拖动旋转 360° · 滑杆控制开合 · ⌘/Ctrl+滚轮缩放"}
             </span>
-            <button
-              className={`mini rail-toggle ${inspectorOpen ? "" : "off"}`}
-              onClick={() => setInspectorOpen((value) => !value)}
-              title={inspectorOpen ? "收起右侧编辑框" : "展开右侧编辑框"}
-            >
-              ◨
-            </button>
+            {!inspectorOpen && (
+              <button
+                className="mini panel-expand expand-right tip-end"
+                data-tip="展开右侧编辑框"
+                aria-label="展开右侧编辑框"
+                onClick={() => setInspectorOpen(true)}
+              >
+                展开
+                <Chevron dir="left" />
+              </button>
+            )}
           </div>
 
           {view === "preview" ? (
@@ -735,6 +835,18 @@ export default function App() {
         </section>
 
         <aside className="inspector">
+          <div className="panel-bar end">
+            <button
+              className="panel-toggle tip-end"
+              data-tip="收起右侧编辑框"
+              aria-label="收起右侧编辑框"
+              onClick={() => setInspectorOpen(false)}
+            >
+              收起
+              <Chevron dir="right" />
+            </button>
+          </div>
+          <div className="inspector-body">
           {content &&
             (view === "backdrop" ? (
               <BackdropEditor
@@ -771,6 +883,7 @@ export default function App() {
                 onPickFigure={(index) => setLibrary({ mode: "figure", index })}
               />
             ))}
+          </div>
         </aside>
       </main>
 
@@ -826,12 +939,16 @@ export default function App() {
         />
       )}
 
-      {toast && (
-        <div className="toast" onClick={() => setToast(null)}>
-          {toast}
-        </div>
-      )}
+      {toastNode}
     </div>
+  );
+}
+
+function Chevron({ dir }: { dir: "left" | "right" }) {
+  return (
+    <svg className="chev" viewBox="0 0 12 12" aria-hidden="true">
+      <path d={dir === "left" ? "M7.5 2.5 4 6l3.5 3.5" : "M4.5 2.5 8 6l-3.5 3.5"} />
+    </svg>
   );
 }
 

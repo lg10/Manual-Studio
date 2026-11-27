@@ -649,9 +649,7 @@ fn equal_strips(
     let w = trim_w / k as f32;
     let mut panels = Vec::with_capacity(k * 2);
     for i in 0..k {
-        let role = if i == 0 {
-            PanelRole::BackCover
-        } else if i + 1 == k {
+        let role = if i + 1 == k {
             PanelRole::FrontCover
         } else {
             PanelRole::Page
@@ -662,17 +660,22 @@ fn equal_strips(
             Side::Outside,
             i as f32 * w,
             w,
-            i as u8,
+            (k - 1 - i) as u8,
         ));
     }
     for i in 0..k {
+        let role = if i + 1 == k {
+            PanelRole::BackCover
+        } else {
+            PanelRole::Page
+        };
         panels.push(Panel::strip(
             (k + i) as u8,
-            PanelRole::Page,
+            role,
             Side::Inside,
             i as f32 * w,
             w,
-            (2 * k - 1 - i) as u8,
+            (k + i) as u8,
         ));
     }
     let hinges = (1..k)
