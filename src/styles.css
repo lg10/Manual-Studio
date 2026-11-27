@@ -301,6 +301,24 @@ button:disabled {
   flex: none;
 }
 
+.stage-toolbar .segmented {
+  flex: none;
+}
+
+.stage-toolbar button {
+  white-space: nowrap;
+}
+
+.mark-toggle {
+  white-space: nowrap;
+}
+
+@media (max-width: 1400px) {
+  .stage-toolbar .hint {
+    display: none;
+  }
+}
+
 .segmented {
   display: flex;
   padding: 2px;
@@ -704,7 +722,13 @@ button.mini:hover {
   margin: 0 0 8px;
 }
 
-@media (max-width: 1240px) {
+@media (max-width: 1320px) {
+  .app .topbar-meta .chip:nth-child(n + 4) {
+    display: none;
+  }
+}
+
+@media (max-width: 1080px) {
   .workspace {
     grid-template-columns: 210px minmax(0, 1fr) 340px;
   }
@@ -2094,6 +2118,40 @@ button.mini.danger {
 .window-controls .close:hover {
   background: rgba(255, 93, 70, 0.85);
   color: #fff;
+}
+
+/* macOS 红绿灯：置左，关闭 / 最小化 / 最大化 */
+.window-controls.mac {
+  order: -1;
+  gap: 8px;
+  margin: 0 6px 0 2px;
+}
+
+.window-controls.mac button {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #45484d;
+}
+
+.window-controls.mac button.close { background: #ff5f57; }
+.window-controls.mac button:nth-child(2) { background: #febc2e; }
+.window-controls.mac button:nth-child(3) { background: #28c840; }
+
+.window-controls.mac button:hover {
+  filter: brightness(0.82);
+}
+
+.window-controls.mac svg {
+  width: 6px;
+  height: 6px;
+  stroke: #1a0a05;
+  stroke-width: 1.6;
+  opacity: 0;
+}
+
+.window-controls.mac:hover svg {
+  opacity: 0.55;
 }
 
 /* ===== 可折叠双栏 ===== */

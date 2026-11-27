@@ -34,6 +34,7 @@ import FormatDialog from "./components/FormatDialog";
 import Home from "./components/Home";
 import Preview3D from "./components/Preview3D";
 import WindowControls from "./components/WindowControls";
+import logo from "./assets/maulogo.png";
 import {
   applyFormat,
   newId,
@@ -506,8 +507,8 @@ export default function App() {
           >
             {exporting === "print" ? "导出中…" : "印刷版 PDF"}
           </button>
-          <WindowControls />
         </div>
+        <WindowControls />
       </header>
 
       {!runningInTauri() && (
@@ -776,7 +777,7 @@ export default function App() {
       {entering && (
         <div className={`editor-loader ${loaderLeaving ? "leaving" : ""}`}>
           <div className="loader-brand">
-            <span className="mark">M</span>
+            <img className="mark" src={logo} alt="" draggable={false} />
             <strong>Manual Studio</strong>
           </div>
           <div className="loader-bar">

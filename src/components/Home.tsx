@@ -26,6 +26,7 @@ import {
 import FormatDiagram from "./FormatDiagram";
 import AssetLibrary from "./AssetLibrary";
 import WindowControls from "./WindowControls";
+import logo from "../assets/maulogo.png";
 
 type Tab = FormatCategory | "mine";
 
@@ -219,7 +220,7 @@ export default function Home({
     <div className="home">
       <header className="topbar" data-tauri-drag-region>
         <div className="brand" data-tauri-drag-region>
-          <span className="mark">M</span>
+          <img className="mark" src={logo} alt="" draggable={false} />
           <div>
             <strong>Manual Studio</strong>
             <span>说明书排版工作台</span>
@@ -241,8 +242,8 @@ export default function Home({
           >
             新建说明书
           </button>
-          <WindowControls />
         </div>
+        <WindowControls />
       </header>
 
       <main className="home-body">
