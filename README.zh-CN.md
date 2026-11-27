@@ -142,7 +142,7 @@ src/                 React 19 + Vite 7 界面：编辑画布、属性面板、
 
 ## 当前状态
 
-Manual Studio 目前是 **0.1.0（alpha）**。它已经在产出真实说明书，但仍会有毛刺。
+Manual Studio 目前是 **0.1.1（alpha）**。它已经在产出真实说明书，但仍会有毛刺。
 
 - 工作区、分组、回收站（保留 30 天）、资源库、母版背景、页码与页脚已就绪。
 - 界面目前仅支持中文，英文界面在计划中。
@@ -156,7 +156,7 @@ Manual Studio 目前是 **0.1.0（alpha）**。它已经在产出真实说明书
 维护者一次性配置：
 
 1. 生成更新密钥对：`bunx tauri signer generate --ci -p "" -w ~/.tauri/manualstudio.key`。公钥填入 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`。
-2. 在仓库 Secrets 中添加 `TAURI_SIGNING_PRIVATE_KEY`（私钥文件内容）。上面命令生成的是空密码私钥，无需密码 secret；如果私钥设置了密码，再添加 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 并在 workflow 中传入。
+2. 在仓库 Secrets 中添加 `TAURI_SIGNING_PRIVATE_KEY`（私钥文件内容）。上面命令生成的是空密码私钥，无需密码 secret；如果私钥设置了密码，再添加 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 并在 workflow 中传入。工作流会自动去除粘贴产生的空白字符，并核对密钥的 SHA-256 指纹（workflow 中的 `EXPECTED` 常量）——更换密钥时记得同步更新该常量。
 
 发布新版本：
 

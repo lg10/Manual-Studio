@@ -143,7 +143,7 @@ The canvas is SVG produced by Typst, which is why zooming stays crisp and clicki
 
 ## Status
 
-Manual Studio is at **0.1.0 (alpha)**. It is used to produce real manuals, but expect rough edges.
+Manual Studio is at **0.1.1 (alpha)**. It is used to produce real manuals, but expect rough edges.
 
 - Workspace, groups, trash (30-day retention), asset library, master backgrounds, page numbers and footers are in place.
 - The UI is currently Chinese-only; an English UI is on the roadmap.
@@ -157,7 +157,7 @@ Releases are cut by pushing a version tag; [`.github/workflows/release.yml`](.gi
 Maintainer setup (one-time):
 
 1. Generate an updater keypair: `bunx tauri signer generate --ci -p "" -w ~/.tauri/manualstudio.key`. The public key goes into `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`.
-2. Add the repository secret `TAURI_SIGNING_PRIVATE_KEY` (content of the private key file). No password secret is needed for the empty-password key above; if you generate the key with a real password, also add `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` and pass it in the workflow.
+2. Add the repository secret `TAURI_SIGNING_PRIVATE_KEY` (content of the private key file). No password secret is needed for the empty-password key above; if you generate the key with a real password, also add `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` and pass it in the workflow. The workflow strips stray whitespace and checks the key's SHA-256 fingerprint against the `EXPECTED` constant in the workflow — update that constant if you rotate the key.
 
 To ship a version:
 
