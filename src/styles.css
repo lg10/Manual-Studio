@@ -1034,7 +1034,7 @@ button.mini.danger {
   padding: 24px 32px 44px;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-start;
   gap: 30px;
 }
 
@@ -1562,6 +1562,7 @@ button.mini.danger {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 24px 32px 44px;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
@@ -1973,10 +1974,12 @@ button.mini.danger {
 
 .sheets {
   overflow: auto;
+  overscroll-behavior: contain;
 }
 
 .sheets .sheet-wrap {
   max-width: none;
+  margin-inline: auto;
 }
 
 /* ===== 页面上点击元素 → 定位右侧编辑器 ===== */

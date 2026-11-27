@@ -40,6 +40,10 @@ import {
 
 type ViewMode = "edit" | "preview";
 
+const MIN_ZOOM = 0.1;
+const MAX_ZOOM = 8;
+const ZOOM_STEP = 1.25;
+
 interface FocusTarget {
   panelId: number;
   kind: PanelHit["kind"];
@@ -233,8 +237,16 @@ export default function App() {
     if (runningInTauri()) setTextures(null);
   };
 
-  const changeZoom = (delta: number) =>
-    setZoom((value) => Math.min(3, Math.max(0.5, Math.round((value + delta) * 100) / 100)));
+  const applyZoom = (next: number) => {
+    const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, next));
+    setZoom(Math.round(clamped * 100) / 100);
+  };
+
+  const zoomBy = (factor: number) =>
+    setZoom((value) => {
+      const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value * factor));
+      return Math.round(clamped * 100) / 100;
+    });
 
   const selectPanel = (panel: Panel) => {
     setSelected(panel.id);
@@ -476,25 +488,25 @@ export default function App() {
               </button>
             </div>
             {view === "edit" && (
-              <div className="zoom-control" title="编辑画布缩放">
+              <div className="zoom-control" title="滚轮平移 · ⌘/Ctrl+滚轮或双指捏合缩放">
                 <button
                   className="mini"
-                  onClick={() => changeZoom(-0.25)}
-                  disabled={zoom <= 0.5}
+                  onClick={() => zoomBy(1 / ZOOM_STEP)}
+                  disabled={zoom <= MIN_ZOOM}
                 >
                   −
                 </button>
                 <button
                   className="zoom-value"
-                  onClick={() => setZoom(1)}
+                  onClick={() => applyZoom(1)}
                   title="点击恢复 100%"
                 >
                   {Math.round(zoom * 100)}%
                 </button>
                 <button
                   className="mini"
-                  onClick={() => changeZoom(0.25)}
-                  disabled={zoom >= 3}
+                  onClick={() => zoomBy(ZOOM_STEP)}
+                  disabled={zoom >= MAX_ZOOM}
                 >
                   +
                 </button>
@@ -530,6 +542,7 @@ export default function App() {
               marks={marks}
               loading={rendering}
               zoom={zoom}
+              onZoom={applyZoom}
               onSelect={selectPanel}
               onHit={focusHit}
             />
