@@ -7,8 +7,14 @@ fn load_sample() -> Result<String, String> {
     serde_json::to_string(&manual_core::sample::xr20_leaflet()).map_err(|error| error.to_string())
 }
 
-/// 单张版式输出外面/里面两张样张；书册按页输出缩略图。
-fn render_pages(project: &Project) -> Result<Vec<String>, String> {
+/// 单张版式输出外面/里面两张样张；书册按页输出缩略图，并附带可点击元素位置。
+#[derive(serde::Serialize)]
+struct RenderedSheets {
+    sheets: Vec<String>,
+    hits: Vec<manual_core::render::PanelHit>,
+}
+
+fn render_pages(project: &Project) -> Result<RenderedSheets, String> {
     let document = render::compile(project, RenderMode::Digital)?;
     let book = project.format.fold.kind.is_book();
     let pixel_per_pt = if book { 1.25 } else { 2.0 };
@@ -22,11 +28,12 @@ fn render_pages(project: &Project) -> Result<Vec<String>, String> {
     for index in 0..count {
         pages.push(engine.encode(render::png_bytes(&document, index, pixel_per_pt, false)?));
     }
-    Ok(pages)
+    let hits = render::panel_hits(project, &document);
+    Ok(RenderedSheets { sheets: pages, hits })
 }
 
 #[tauri::command]
-async fn render_sheets(project: Project) -> Result<Vec<String>, String> {
+async fn render_sheets(project: Project) -> Result<RenderedSheets, String> {
     tauri::async_runtime::spawn_blocking(move || render_pages(&project))
         .await
         .map_err(|error| error.to_string())?
@@ -102,14 +109,20 @@ mod tests {
     fn render_sheets_returns_png_base64() {
         let json = load_sample().unwrap();
         let project: Project = serde_json::from_str(&json).unwrap();
-        let sheets = render_pages(&project).unwrap();
-        assert_eq!(sheets.len(), 2);
-        for payload in sheets {
+        let rendered = render_pages(&project).unwrap();
+        assert_eq!(rendered.sheets.len(), 2);
+        for payload in rendered.sheets {
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(payload)
                 .unwrap();
             assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
             assert!(bytes.len() > 10_000);
+        }
+        assert!(!rendered.hits.is_empty(), "样张应产出可点击元素位置");
+        for hit in &rendered.hits {
+            assert!(hit.page < 2);
+            assert!(hit.x_mm >= 0.0 && hit.y_mm >= 0.0);
+            assert!(hit.w_mm > 0.0 && hit.h_mm > 0.0);
         }
     }
 
@@ -139,7 +152,7 @@ mod tests {
             .collect();
         project.format = format;
 
-        let pages = render_pages(&project).unwrap();
+        let pages = render_pages(&project).unwrap().sheets;
         assert_eq!(pages.len(), 8);
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(&pages[0])

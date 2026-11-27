@@ -1847,3 +1847,199 @@ button.mini.danger {
 .modal > * {
   flex-shrink: 0;
 }
+
+/* ===== 新建向导 ===== */
+.wizard-steps {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.wizard-steps span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.wizard-steps em {
+  font-style: normal;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #1b1c20;
+  border: 1px solid var(--line);
+  font-size: 10.5px;
+}
+
+.wizard-steps .on {
+  color: var(--ink);
+}
+
+.wizard-steps .on em {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.wizard-steps .done em {
+  border-color: rgba(255, 107, 53, 0.5);
+  color: var(--accent);
+}
+
+.wizard-steps i {
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+.format-summary {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.format-summary .format-diagram {
+  width: 132px;
+  height: 76px;
+  flex: none;
+  border-radius: 8px;
+  background: #101113;
+}
+
+.format-summary strong {
+  display: block;
+  font-size: 13px;
+}
+
+.format-summary span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.format-summary p {
+  margin: 4px 0 0;
+  color: #c9c3ba;
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+/* ===== 编辑缩放 ===== */
+.zoom-control {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #0c0d0f;
+}
+
+.zoom-control .mini {
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+.zoom-control .mini:hover:not(:disabled) {
+  background: #2a2d32;
+}
+
+.zoom-control .zoom-value {
+  min-width: 52px;
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.zoom-control .zoom-value:hover {
+  background: #2a2d32;
+  border-radius: 6px;
+}
+
+.sheets {
+  overflow: auto;
+}
+
+.sheets .sheet-wrap {
+  max-width: none;
+}
+
+/* ===== 页面上点击元素 → 定位右侧编辑器 ===== */
+.sheet .block-hit,
+.page-thumb .block-hit {
+  position: absolute;
+  z-index: 3;
+  display: block;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  cursor: pointer;
+  transition: background 120ms ease, box-shadow 120ms ease;
+}
+
+.block-hit:hover {
+  background: rgba(255, 107, 53, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(255, 107, 53, 0.65);
+}
+
+.block-hit::after {
+  content: attr(data-label);
+  position: absolute;
+  right: 4px;
+  top: 2px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(16, 17, 19, 0.85);
+  color: #efeae2;
+  font-size: 10px;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.block-hit:hover::after {
+  opacity: 1;
+}
+
+.page-thumb .block-hit {
+  z-index: 4;
+}
+
+.page-thumb .page-number {
+  z-index: 5;
+}
+
+.field.flash,
+.block-card.flash {
+  animation: field-flash 1.5s ease;
+}
+
+@keyframes field-flash {
+  0% {
+    box-shadow: 0 0 0 2px rgba(255, 107, 53, 0.85);
+    background: rgba(255, 107, 53, 0.1);
+  }
+  70% {
+    box-shadow: 0 0 0 2px rgba(255, 107, 53, 0.55);
+  }
+  100% {
+    box-shadow: 0 0 0 2px rgba(255, 107, 53, 0);
+  }
+}

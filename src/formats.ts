@@ -277,6 +277,35 @@ export function draftForSpec(spec: FormatSpec): SpecDraft {
   };
 }
 
+/** 每面画板等宽时，展开宽与单块宽按画板数互相换算。 */
+export function panelWidthOf(kind: FoldKind, width: number, perFace: number): number {
+  switch (kind) {
+    case "HalfFold":
+      return width / 2;
+    case "CFold":
+    case "GateFold":
+    case "RollFold":
+      return width / 3;
+    case "CrossFold":
+      return width / 2;
+    case "Accordion":
+    case "ParallelFold":
+      return width / Math.max(1, perFace);
+    default:
+      return width;
+  }
+}
+
+export function round1(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+/** 调整画板数时保持单块宽不变，展开宽随画板数增长。 */
+export function widthForPerFace(width: number, perFace: number, next: number): number {
+  if (perFace <= 0 || width <= 0) return width;
+  return round1((width / perFace) * next);
+}
+
 export function buildFromSpec(spec: FormatSpec, draft: SpecDraft): Format {
   if (spec.kind === "Book") {
     return buildBookFormat(

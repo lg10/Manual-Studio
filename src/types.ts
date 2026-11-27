@@ -139,6 +139,23 @@ export interface Project {
   panels: PanelContent[];
 }
 
+/** 页面上可点击的内容元素位置（mm，相对页面左上角）。 */
+export interface PanelHit {
+  page: number;
+  panel_id: number;
+  kind: "kicker" | "heading" | "block";
+  index: number;
+  x_mm: number;
+  y_mm: number;
+  w_mm: number;
+  h_mm: number;
+}
+
+export interface RenderResult {
+  sheets: string[];
+  hits: PanelHit[];
+}
+
 export const ROLE_LABELS: Record<PanelRole, string> = {
   FrontCover: "正面",
   BackCover: "封底",

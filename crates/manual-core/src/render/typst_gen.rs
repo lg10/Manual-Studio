@@ -9,6 +9,9 @@ pub enum RenderMode {
     Print,
 }
 
+pub(crate) const KICKER_SIZE_PT: f32 = 6.4;
+pub(crate) const HEADING_SIZE_PT: f32 = 15.0;
+
 pub fn generate(project: &Project, mode: RenderMode) -> String {
     let mut out = String::new();
     out.push_str(&prelude(project));
@@ -196,22 +199,33 @@ fn panel_content(pc: &PanelContent, t: &Theme) -> String {
     let mut s = String::new();
     if let Some(k) = &pc.kicker {
         s.push_str(&format!(
-            "#text(size: 6.4pt, fill: {c}, {k})\n#v(2.2mm)\n",
+            "#text(size: {size}pt, fill: {c}, {k}) <{label}>\n#v(2.2mm)\n",
+            size = KICKER_SIZE_PT,
             c = color(&t.muted),
-            k = lit(k)
+            k = lit(k),
+            label = hit_label(pc.panel_id, "k", 0),
         ));
     }
     if let Some(h) = &pc.heading {
         s.push_str(&format!(
-            "#text(size: 15pt, weight: \"bold\", {h})\n#v(3mm)\n",
-            h = lit(h)
+            "#text(size: {size}pt, weight: \"bold\", {h}) <{label}>\n#v(3mm)\n",
+            size = HEADING_SIZE_PT,
+            h = lit(h),
+            label = hit_label(pc.panel_id, "h", 0),
         ));
     }
-    for block in &pc.blocks {
+    for (index, block) in pc.blocks.iter().enumerate() {
         s.push_str(&block_typst(block, t));
+        if !matches!(block, Block::Spacer { .. }) {
+            s.push_str(&format!(" <{}>", hit_label(pc.panel_id, "b", index)));
+        }
         s.push('\n');
     }
     s
+}
+
+fn hit_label(panel_id: u8, part: &str, index: usize) -> String {
+    format!("msb-{panel_id}-{part}{index}")
 }
 
 fn block_typst(block: &Block, t: &Theme) -> String {

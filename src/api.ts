@@ -1,4 +1,4 @@
-import type { Project } from "./types";
+import type { PanelHit, Project, RenderResult } from "./types";
 
 const isTauri = "__TAURI_INTERNALS__" in window;
 
@@ -20,12 +20,20 @@ export async function loadSampleProject(): Promise<Project> {
   return (await response.json()) as Project;
 }
 
-export async function renderSheets(project: Project): Promise<string[]> {
+export async function renderSheets(project: Project): Promise<RenderResult> {
   if (!isTauri) {
-    return ["/sample/sheet-outside.png", "/sample/sheet-inside.png"];
+    return {
+      sheets: ["/sample/sheet-outside.png", "/sample/sheet-inside.png"],
+      hits: [],
+    };
   }
-  const pages = await invoke<string[]>("render_sheets", { project });
-  return pages.map((png) => `data:image/png;base64,${png}`);
+  const result = await invoke<{ sheets: string[]; hits: PanelHit[] }>("render_sheets", {
+    project,
+  });
+  return {
+    sheets: result.sheets.map((png) => `data:image/png;base64,${png}`),
+    hits: result.hits,
+  };
 }
 
 const WORKSPACE_KEY = "manual-studio.workspace";

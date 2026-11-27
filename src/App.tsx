@@ -14,6 +14,7 @@ import type {
   Format,
   Panel,
   PanelContent,
+  PanelHit,
   Project,
   Theme,
 } from "./types";
@@ -39,6 +40,13 @@ import {
 
 type ViewMode = "edit" | "preview";
 
+interface FocusTarget {
+  panelId: number;
+  kind: PanelHit["kind"];
+  index: number;
+  nonce: number;
+}
+
 const LOADER_STEPS = [
   "正在载入排版引擎与中文字体…",
   "正在生成页面样张…",
@@ -50,8 +58,11 @@ export default function App() {
   const [theme, setTheme] = useState<Theme | null>(null);
   const [active, setActive] = useState<{ groupId: string; projectId: string } | null>(null);
   const [textures, setTextures] = useState<string[] | null>(null);
+  const [hits, setHits] = useState<PanelHit[]>([]);
   const [selected, setSelected] = useState(0);
+  const [focus, setFocus] = useState<FocusTarget | null>(null);
   const [view, setView] = useState<ViewMode>("edit");
+  const [zoom, setZoom] = useState(1);
   const [marks, setMarks] = useState(true);
   const [dirty, setDirty] = useState(false);
   const [rendering, setRendering] = useState(false);
@@ -92,8 +103,11 @@ export default function App() {
           setTheme(sample.theme);
         }
         if (!runningInTauri()) {
-          const next = await renderSheets(sample);
-          if (!cancelled) setTextures(next);
+          const result = await renderSheets(sample);
+          if (!cancelled) {
+            setTextures(result.sheets);
+            setHits(result.hits);
+          }
         }
       } catch (reason) {
         if (!cancelled) setError(String(reason));
@@ -120,9 +134,10 @@ export default function App() {
     setRendering(true);
     const timer = setTimeout(async () => {
       try {
-        const next = await renderSheets(project);
+        const result = await renderSheets(project);
         if (cancelled) return;
-        setTextures(next);
+        setTextures(result.sheets);
+        setHits(result.hits);
         setDirty(false);
       } catch (reason) {
         if (!cancelled) setError(String(reason));
@@ -196,8 +211,11 @@ export default function App() {
     setActive({ groupId, projectId });
     setSelected(first?.panel_id ?? 0);
     setView("edit");
+    setZoom(1);
+    setFocus(null);
     if (runningInTauri()) {
       setTextures(null);
+      setHits([]);
       setRendering(true);
     }
     setDirty(true);
@@ -209,10 +227,29 @@ export default function App() {
     setRendering(false);
     setEntering(false);
     setLoaderLeaving(false);
+    setZoom(1);
+    setHits([]);
+    setFocus(null);
     if (runningInTauri()) setTextures(null);
   };
 
-  const selectPanel = (panel: Panel) => setSelected(panel.id);
+  const changeZoom = (delta: number) =>
+    setZoom((value) => Math.min(3, Math.max(0.5, Math.round((value + delta) * 100) / 100)));
+
+  const selectPanel = (panel: Panel) => {
+    setSelected(panel.id);
+    setFocus(null);
+  };
+
+  const focusHit = (hit: PanelHit) => {
+    setSelected(hit.panel_id);
+    setFocus({
+      panelId: hit.panel_id,
+      kind: hit.kind,
+      index: hit.index,
+      nonce: Date.now(),
+    });
+  };
 
   const applyNewFormat = (next: Format) => {
     if (!project) return;
@@ -439,6 +476,31 @@ export default function App() {
               </button>
             </div>
             {view === "edit" && (
+              <div className="zoom-control" title="编辑画布缩放">
+                <button
+                  className="mini"
+                  onClick={() => changeZoom(-0.25)}
+                  disabled={zoom <= 0.5}
+                >
+                  −
+                </button>
+                <button
+                  className="zoom-value"
+                  onClick={() => setZoom(1)}
+                  title="点击恢复 100%"
+                >
+                  {Math.round(zoom * 100)}%
+                </button>
+                <button
+                  className="mini"
+                  onClick={() => changeZoom(0.25)}
+                  disabled={zoom >= 3}
+                >
+                  +
+                </button>
+              </div>
+            )}
+            {view === "edit" && (
               <label className="mark-toggle">
                 <input
                   type="checkbox"
@@ -463,10 +525,13 @@ export default function App() {
             <FlatView
               project={project}
               textures={textures}
+              hits={hits}
               selected={selected}
               marks={marks}
               loading={rendering}
+              zoom={zoom}
               onSelect={selectPanel}
+              onHit={focusHit}
             />
           ) : (
             <Preview3D project={project} textures={textures} loading={rendering} />
@@ -479,6 +544,9 @@ export default function App() {
               key={content.panel_id}
               content={content}
               format={format}
+              focus={
+                focus && focus.panelId === content.panel_id ? focus : null
+              }
               onChange={(next) => updatePanel(content.panel_id, next)}
             />
           )}
@@ -530,12 +598,15 @@ export default function App() {
 function PanelEditor({
   content,
   format,
+  focus,
   onChange,
 }: {
   content: PanelContent;
   format: Format;
+  focus: FocusTarget | null;
   onChange: (next: PanelContent) => void;
 }) {
+  const rootRef = useRef<HTMLDivElement>(null);
   const panel = format.fold.panels.find((item) => item.id === content.panel_id);
   const setHeader = (value: Partial<PanelContent>) => onChange({ ...content, ...value });
   const setBlock = (index: number, block: Block) => {
@@ -559,8 +630,27 @@ function PanelEditor({
   const addBlock = (kind: Block["kind"]) =>
     onChange({ ...content, blocks: [...content.blocks, defaultBlock(kind, content.blocks.length)] });
 
+  useEffect(() => {
+    if (!focus) return;
+    const selector =
+      focus.kind === "block"
+        ? `[data-block-index="${focus.index}"]`
+        : `[data-field="${focus.kind}"]`;
+    const target = rootRef.current?.querySelector<HTMLElement>(selector);
+    if (!target) return;
+    target.scrollIntoView({ block: "center", behavior: "smooth" });
+    target.classList.remove("flash");
+    void target.offsetWidth;
+    target.classList.add("flash");
+    const timer = setTimeout(() => target.classList.remove("flash"), 1500);
+    return () => {
+      clearTimeout(timer);
+      target.classList.remove("flash");
+    };
+  }, [focus]);
+
   return (
-    <div className="editor">
+    <div className="editor" ref={rootRef}>
       <div className="editor-head">
         <span className="eyebrow">{panel ? panelLabel(format, panel) : "面板"}</span>
         <h2>{content.heading || "未命名面板"}</h2>
@@ -573,7 +663,7 @@ function PanelEditor({
         </span>
       </div>
 
-      <label className="field">
+      <label className="field" data-field="kicker">
         <span>眉题</span>
         <input
           value={content.kicker ?? ""}
@@ -581,7 +671,7 @@ function PanelEditor({
           onChange={(event) => setHeader({ kicker: emptyToNull(event.target.value) })}
         />
       </label>
-      <label className="field">
+      <label className="field" data-field="heading">
         <span>标题</span>
         <input
           value={content.heading ?? ""}
@@ -591,7 +681,7 @@ function PanelEditor({
 
       <div className="blocks">
         {content.blocks.map((block, index) => (
-          <div className="block-card" key={index}>
+          <div className="block-card" key={index} data-block-index={index}>
             <div className="block-head">
               <span className="block-kind">{BLOCK_LABELS[block.kind]}</span>
               <div className="block-tools">

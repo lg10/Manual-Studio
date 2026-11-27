@@ -1,34 +1,19 @@
 import { useState } from "react";
-import type { FoldKind, Format } from "../types";
+import type { Format } from "../types";
 import { BINDING_LABELS, formatPages } from "../types";
 import {
   CATEGORIES,
   buildFromSpec,
+  panelWidthOf,
+  round1,
   specByKey,
   specForFormat,
   specsOf,
+  widthForPerFace,
   type FormatCategory,
 } from "../formats";
 import { compensationMm } from "../workspace";
 import FormatDiagram from "./FormatDiagram";
-
-function panelWidthOf(kind: FoldKind, width: number, perFace: number): number {
-  switch (kind) {
-    case "HalfFold":
-      return width / 2;
-    case "CFold":
-    case "GateFold":
-    case "RollFold":
-      return width / 3;
-    case "CrossFold":
-      return width / 2;
-    case "Accordion":
-    case "ParallelFold":
-      return width / perFace;
-    default:
-      return width;
-  }
-}
 
 export default function FormatDialog({
   format,
@@ -153,6 +138,19 @@ export default function FormatDialog({
               onChange={(event) => setWidth(Number(event.target.value) || 0)}
             />
           </label>
+          {spec?.perFace && (
+            <label>
+              单块宽 (mm)
+              <input
+                type="number"
+                value={round1(width / Math.max(1, perFace))}
+                onChange={(event) => {
+                  const single = Number(event.target.value) || 0;
+                  setWidth(round1(single * perFace));
+                }}
+              />
+            </label>
+          )}
           <label>
             {book ? "成品页高 (mm)" : "展开高 (mm)"}
             <input
@@ -213,23 +211,30 @@ export default function FormatDialog({
             <div className="stepper">
               <button
                 className="ghost"
-                onClick={() =>
-                  setPerFace((value) => Math.max(spec.perFace!.min, value - 1))
-                }
+                onClick={() => {
+                  const next = Math.max(spec.perFace!.min, perFace - 1);
+                  setPerFace(next);
+                  setWidth(widthForPerFace(width, perFace, next));
+                }}
               >
                 −
               </button>
               <strong>{perFace}</strong>
               <button
                 className="ghost"
-                onClick={() =>
-                  setPerFace((value) => Math.min(spec.perFace!.max, value + 1))
-                }
+                onClick={() => {
+                  const next = Math.min(spec.perFace!.max, perFace + 1);
+                  setPerFace(next);
+                  setWidth(widthForPerFace(width, perFace, next));
+                }}
               >
                 +
               </button>
             </div>
-            <span className="mono">共 {perFace * 2} 块</span>
+            <span className="mono">
+              共 {perFace * 2} 块 · 单块{" "}
+              {round1(panelWidth).toFixed(1)} mm · 展开 {round1(width)} mm
+            </span>
           </div>
         )}
 

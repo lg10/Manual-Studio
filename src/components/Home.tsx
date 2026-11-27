@@ -6,11 +6,13 @@ import {
   FORMAT_SPECS,
   buildFromSpec,
   draftForSpec,
+  round1,
   specByKey,
   specForFormat,
   specPageLabel,
   specPerFaceLabel,
   specsOf,
+  widthForPerFace,
   type FormatCategory,
   type FormatSpec,
 } from "../formats";
@@ -26,6 +28,7 @@ import FormatDiagram from "./FormatDiagram";
 type Tab = FormatCategory | "mine";
 
 interface Draft {
+  step: 1 | 2;
   name: string;
   groupId: string;
   category: Tab;
@@ -69,6 +72,7 @@ export default function Home({
     const spec = specByKey("tri") ?? FORMAT_SPECS[0];
     const dims = draftForSpec(spec);
     setDraft({
+      step: 1,
       name: "未命名说明书",
       groupId,
       category: spec.category,
@@ -324,7 +328,9 @@ export default function Home({
               <div>
                 <h2>新建说明书</h2>
                 <p className="modal-sub">
-                  从版式库选形态，再调整尺寸与页数；自定义规格可以保存为新版式。
+                  {draft.step === 1
+                    ? "第 1 步 / 共 2 步 · 选择版式形态"
+                    : "第 2 步 / 共 2 步 · 设置名称、尺寸与页数"}
                 </p>
               </div>
               <button className="mini" onClick={() => setDraft(null)}>
@@ -332,264 +338,324 @@ export default function Home({
               </button>
             </div>
 
-            <div className="modal-row">
-              <label>名称</label>
-              <input
-                value={draft.name}
-                onChange={(event) => setDraft({ ...draft, name: event.target.value })}
-              />
-            </div>
-            <div className="modal-row">
-              <label>分组</label>
-              <select
-                value={draft.groupId}
-                onChange={(event) => setDraft({ ...draft, groupId: event.target.value })}
-              >
-                {workspace.groups.map((group) => (
-                  <option key={group.id} value={group.id}>
-                    {group.name}
-                  </option>
-                ))}
-              </select>
+            <div className="wizard-steps">
+              <span className={draft.step === 1 ? "on" : "done"}>
+                <em>1</em>选择版式
+              </span>
+              <i />
+              <span className={draft.step === 2 ? "on" : ""}>
+                <em>2</em>设置尺寸
+              </span>
             </div>
 
-            <div className="segmented category-tabs">
-              {CATEGORIES.map((category) => (
-                <button
-                  key={category.key}
-                  className={draft.category === category.key ? "on" : ""}
-                  onClick={() => changeTab(category.key)}
-                >
-                  {category.name}
-                </button>
-              ))}
-              <button
-                className={draft.category === "mine" ? "on" : ""}
-                onClick={() => changeTab("mine")}
-              >
-                我的版式
-              </button>
-            </div>
-
-            {draft.category === "mine" ? (
-              workspace.presets.length === 0 ? (
-                <div className="group-empty">还没有自定义版式。调整规格后勾选「保存为新版式」。</div>
-              ) : (
-                <div className="format-grid">
-                  {workspace.presets.map((item) => {
-                    const specItem = specForFormat(item.format);
-                    return (
-                      <button
-                        key={item.id}
-                        className={`format-card ${draft.presetId === item.id ? "on" : ""}`}
-                        onClick={() => pickPreset(item.id)}
-                      >
-                        {specItem && <FormatDiagram specKey={specItem.key} />}
-                        <strong>{item.name}</strong>
-                        <span className="format-alias">
-                          {item.format.fold.name} · {item.format.trim_w_mm}×
-                          {item.format.trim_h_mm} mm
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )
-            ) : (
-              <div className="format-grid">
-                {specsOf(draft.category).map((item) => (
-                  <button
-                    key={item.key}
-                    className={`format-card ${draft.specKey === item.key ? "on" : ""}`}
-                    onClick={() => pickSpec(item)}
-                  >
-                    <FormatDiagram specKey={item.key} />
-                    <div className="format-title">
-                      <strong>{item.name}</strong>
-                      <em>{item.alias}</em>
-                    </div>
-                    <span className="format-en">{item.en}</span>
-                    <p className="format-blurb">{item.blurb}</p>
-                    <span className="format-use">{item.use}</span>
-                    <div className="format-badges">
-                      {specPageLabel(item) && <span>{specPageLabel(item)}</span>}
-                      {specPerFaceLabel(item) && <span>{specPerFaceLabel(item)}</span>}
-                      {item.kind === "Book" && item.binding !== "None" && (
-                        <span>{BINDING_LABELS[item.binding]}</span>
-                      )}
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {spec && !preset && (
+            {draft.step === 1 && (
               <>
-                <div className="format-note">
-                  <strong>{spec.name}</strong>
-                  <span>
-                    {spec.blurb} {spec.tip ?? ""}
-                  </span>
+                <div className="segmented category-tabs">
+                  {CATEGORIES.map((category) => (
+                    <button
+                      key={category.key}
+                      className={draft.category === category.key ? "on" : ""}
+                      onClick={() => changeTab(category.key)}
+                    >
+                      {category.name}
+                    </button>
+                  ))}
+                  <button
+                    className={draft.category === "mine" ? "on" : ""}
+                    onClick={() => changeTab("mine")}
+                  >
+                    我的版式
+                  </button>
                 </div>
 
-                <div className="custom-grid">
-                  <label>
-                    {bookSpec ? "成品页宽 (mm)" : "展开宽 (mm)"}
-                    <input
-                      type="number"
-                      value={draft.width}
-                      onChange={(event) =>
-                        setDraft({ ...draft, width: Number(event.target.value) || 0 })
-                      }
-                    />
-                  </label>
-                  <label>
-                    {bookSpec ? "成品页高 (mm)" : "展开高 (mm)"}
-                    <input
-                      type="number"
-                      value={draft.height}
-                      onChange={(event) =>
-                        setDraft({ ...draft, height: Number(event.target.value) || 0 })
-                      }
-                    />
-                  </label>
-                  <label>
-                    纸张克重
-                    <input
-                      type="number"
-                      value={draft.gsm}
-                      onChange={(event) =>
-                        setDraft({ ...draft, gsm: Number(event.target.value) || 0 })
-                      }
-                    />
-                  </label>
-                  <label>
-                    出血 (mm)
-                    <input
-                      type="number"
-                      value={draft.bleed}
-                      onChange={(event) =>
-                        setDraft({ ...draft, bleed: Number(event.target.value) || 0 })
-                      }
-                    />
-                  </label>
-                  <label className="check-row">
-                    <input
-                      type="checkbox"
-                      checked={draft.savePreset}
-                      onChange={(event) =>
-                        setDraft({ ...draft, savePreset: event.target.checked })
-                      }
-                    />
-                    保存为新版式
-                  </label>
-                  {draft.savePreset && (
-                    <label>
-                      版式名称
-                      <input
-                        placeholder={`${spec.name} · ${draft.width}×${draft.height}`}
-                        value={draft.presetName}
-                        onChange={(event) =>
-                          setDraft({ ...draft, presetName: event.target.value })
-                        }
-                      />
-                    </label>
-                  )}
-                </div>
-
-                {spec.pages && (
-                  <div className="panel-stepper">
-                    <span>书册页数</span>
-                    <div className="stepper">
-                      <button
-                        className="ghost"
-                        onClick={() =>
-                          setDraft({
-                            ...draft,
-                            pages: Math.max(spec.pages!.min, draft.pages - 4),
-                          })
-                        }
-                      >
-                        −
-                      </button>
-                      <strong>{draft.pages}</strong>
-                      <button
-                        className="ghost"
-                        onClick={() =>
-                          setDraft({
-                            ...draft,
-                            pages: Math.min(spec.pages!.max, draft.pages + 4),
-                          })
-                        }
-                      >
-                        +
-                      </button>
+                {draft.category === "mine" ? (
+                  workspace.presets.length === 0 ? (
+                    <div className="group-empty">
+                      还没有自定义版式。调整规格后勾选「保存为新版式」。
                     </div>
-                    <span className="mono">
-                      共 {Math.ceil(draft.pages / 4) * 4} 页 · 页面按阅读顺序导出
-                    </span>
+                  ) : (
+                    <div className="format-grid">
+                      {workspace.presets.map((item) => {
+                        const specItem = specForFormat(item.format);
+                        return (
+                          <button
+                            key={item.id}
+                            className={`format-card ${draft.presetId === item.id ? "on" : ""}`}
+                            onClick={() => pickPreset(item.id)}
+                          >
+                            {specItem && <FormatDiagram specKey={specItem.key} />}
+                            <strong>{item.name}</strong>
+                            <span className="format-alias">
+                              {item.format.fold.name} · {item.format.trim_w_mm}×
+                              {item.format.trim_h_mm} mm
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )
+                ) : (
+                  <div className="format-grid">
+                    {specsOf(draft.category).map((item) => (
+                      <button
+                        key={item.key}
+                        className={`format-card ${draft.specKey === item.key ? "on" : ""}`}
+                        onClick={() => pickSpec(item)}
+                      >
+                        <FormatDiagram specKey={item.key} />
+                        <div className="format-title">
+                          <strong>{item.name}</strong>
+                          <em>{item.alias}</em>
+                        </div>
+                        <span className="format-en">{item.en}</span>
+                        <p className="format-blurb">{item.blurb}</p>
+                        <span className="format-use">{item.use}</span>
+                        <div className="format-badges">
+                          {specPageLabel(item) && <span>{specPageLabel(item)}</span>}
+                          {specPerFaceLabel(item) && <span>{specPerFaceLabel(item)}</span>}
+                          {item.kind === "Book" && item.binding !== "None" && (
+                            <span>{BINDING_LABELS[item.binding]}</span>
+                          )}
+                        </div>
+                      </button>
+                    ))}
                   </div>
                 )}
+              </>
+            )}
 
-                {spec.perFace && (
-                  <div className="panel-stepper">
-                    <span>每面画板数</span>
-                    <div className="stepper">
-                      <button
-                        className="ghost"
-                        onClick={() =>
-                          setDraft({
-                            ...draft,
-                            perFace: Math.max(spec.perFace!.min, draft.perFace - 1),
-                          })
-                        }
-                      >
-                        −
-                      </button>
-                      <strong>{draft.perFace}</strong>
-                      <button
-                        className="ghost"
-                        onClick={() =>
-                          setDraft({
-                            ...draft,
-                            perFace: Math.min(spec.perFace!.max, draft.perFace + 1),
-                          })
-                        }
-                      >
-                        +
-                      </button>
+            {draft.step === 2 && (
+              <>
+                <div className="modal-row">
+                  <label>名称</label>
+                  <input
+                    value={draft.name}
+                    onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+                  />
+                </div>
+                <div className="modal-row">
+                  <label>分组</label>
+                  <select
+                    value={draft.groupId}
+                    onChange={(event) => setDraft({ ...draft, groupId: event.target.value })}
+                  >
+                    {workspace.groups.map((group) => (
+                      <option key={group.id} value={group.id}>
+                        {group.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {spec && !preset && (
+                  <>
+                    <div className="format-summary">
+                      <FormatDiagram specKey={spec.key} />
+                      <div>
+                        <strong>{spec.name}</strong>
+                        <span>
+                          {spec.en} · {spec.alias}
+                        </span>
+                        <p>
+                          {spec.blurb} {spec.tip ?? ""}
+                        </p>
+                      </div>
                     </div>
-                    <span className="mono">
-                      共 {draft.perFace * 2} 块 · 单块{" "}
-                      {(draft.width / draft.perFace).toFixed(1)} mm
+
+                    <div className="custom-grid">
+                      <label>
+                        {bookSpec ? "成品页宽 (mm)" : "展开宽 (mm)"}
+                        <input
+                          type="number"
+                          value={draft.width}
+                          onChange={(event) =>
+                            setDraft({ ...draft, width: Number(event.target.value) || 0 })
+                          }
+                        />
+                      </label>
+                      {spec.perFace && (
+                        <label>
+                          单块宽 (mm)
+                          <input
+                            type="number"
+                            value={round1(draft.width / Math.max(1, draft.perFace))}
+                            onChange={(event) => {
+                              const single = Number(event.target.value) || 0;
+                              setDraft({
+                                ...draft,
+                                width: round1(single * draft.perFace),
+                              });
+                            }}
+                          />
+                        </label>
+                      )}
+                      <label>
+                        {bookSpec ? "成品页高 (mm)" : "展开高 (mm)"}
+                        <input
+                          type="number"
+                          value={draft.height}
+                          onChange={(event) =>
+                            setDraft({ ...draft, height: Number(event.target.value) || 0 })
+                          }
+                        />
+                      </label>
+                      <label>
+                        纸张克重
+                        <input
+                          type="number"
+                          value={draft.gsm}
+                          onChange={(event) =>
+                            setDraft({ ...draft, gsm: Number(event.target.value) || 0 })
+                          }
+                        />
+                      </label>
+                      <label>
+                        出血 (mm)
+                        <input
+                          type="number"
+                          value={draft.bleed}
+                          onChange={(event) =>
+                            setDraft({ ...draft, bleed: Number(event.target.value) || 0 })
+                          }
+                        />
+                      </label>
+                      <label className="check-row">
+                        <input
+                          type="checkbox"
+                          checked={draft.savePreset}
+                          onChange={(event) =>
+                            setDraft({ ...draft, savePreset: event.target.checked })
+                          }
+                        />
+                        保存为新版式
+                      </label>
+                      {draft.savePreset && (
+                        <label>
+                          版式名称
+                          <input
+                            placeholder={`${spec.name} · ${draft.width}×${draft.height}`}
+                            value={draft.presetName}
+                            onChange={(event) =>
+                              setDraft({ ...draft, presetName: event.target.value })
+                            }
+                          />
+                        </label>
+                      )}
+                    </div>
+
+                    {spec.pages && (
+                      <div className="panel-stepper">
+                        <span>书册页数</span>
+                        <div className="stepper">
+                          <button
+                            className="ghost"
+                            onClick={() => {
+                              const next = Math.max(spec.pages!.min, draft.pages - 4);
+                              setDraft({ ...draft, pages: next });
+                            }}
+                          >
+                            −
+                          </button>
+                          <strong>{draft.pages}</strong>
+                          <button
+                            className="ghost"
+                            onClick={() => {
+                              const next = Math.min(spec.pages!.max, draft.pages + 4);
+                              setDraft({ ...draft, pages: next });
+                            }}
+                          >
+                            +
+                          </button>
+                        </div>
+                        <span className="mono">
+                          共 {Math.ceil(draft.pages / 4) * 4} 页 · 页面按阅读顺序导出
+                        </span>
+                      </div>
+                    )}
+
+                    {spec.perFace && (
+                      <div className="panel-stepper">
+                        <span>每面画板数</span>
+                        <div className="stepper">
+                          <button
+                            className="ghost"
+                            onClick={() => {
+                              const next = Math.max(spec.perFace!.min, draft.perFace - 1);
+                              setDraft({
+                                ...draft,
+                                perFace: next,
+                                width: widthForPerFace(draft.width, draft.perFace, next),
+                              });
+                            }}
+                          >
+                            −
+                          </button>
+                          <strong>{draft.perFace}</strong>
+                          <button
+                            className="ghost"
+                            onClick={() => {
+                              const next = Math.min(spec.perFace!.max, draft.perFace + 1);
+                              setDraft({
+                                ...draft,
+                                perFace: next,
+                                width: widthForPerFace(draft.width, draft.perFace, next),
+                              });
+                            }}
+                          >
+                            +
+                          </button>
+                        </div>
+                        <span className="mono">
+                          共 {draft.perFace * 2} 块 · 单块{" "}
+                          {round1(draft.width / Math.max(1, draft.perFace)).toFixed(1)} mm ·
+                          展开 {round1(draft.width)} × {draft.height} mm
+                        </span>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {preset && (
+                  <div className="format-note">
+                    <strong>{preset.name}</strong>
+                    <span>
+                      {preset.format.fold.name} · {preset.format.trim_w_mm}×
+                      {preset.format.trim_h_mm} mm · {preset.format.paper_gsm}g
+                      {isBook(preset.format)
+                        ? ` · ${BINDING_LABELS[preset.format.binding ?? "None"]} · ${formatPages(
+                            preset.format,
+                          )} 页`
+                        : ""}
                     </span>
                   </div>
                 )}
               </>
             )}
 
-            {preset && (
-              <div className="format-note">
-                <strong>{preset.name}</strong>
-                <span>
-                  {preset.format.fold.name} · {preset.format.trim_w_mm}×
-                  {preset.format.trim_h_mm} mm · {preset.format.paper_gsm}g
-                  {isBook(preset.format)
-                    ? ` · ${BINDING_LABELS[preset.format.binding ?? "None"]} · ${formatPages(
-                        preset.format,
-                      )} 页`
-                    : ""}
-                </span>
-              </div>
-            )}
-
             <div className="modal-actions">
-              <button className="ghost" onClick={() => setDraft(null)}>
-                取消
-              </button>
-              <button className="primary" onClick={create} disabled={!valid}>
-                创建并编辑
-              </button>
+              {draft.step === 1 ? (
+                <>
+                  <button className="ghost" onClick={() => setDraft(null)}>
+                    取消
+                  </button>
+                  <button
+                    className="primary"
+                    disabled={!spec && !preset}
+                    onClick={() => setDraft({ ...draft, step: 2 })}
+                  >
+                    下一步：设置尺寸
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button className="ghost" onClick={() => setDraft({ ...draft, step: 1 })}>
+                    上一步
+                  </button>
+                  <button className="primary" onClick={create} disabled={!valid}>
+                    创建并编辑
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>
