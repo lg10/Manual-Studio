@@ -31,10 +31,12 @@ pub struct InMemoryWorld {
     fonts: Arc<FontStore>,
     main: FileId,
     sources: HashMap<FileId, Source>,
+    /// 资源库图片，键为不带前导斜杠的虚拟路径，例如 `assets/abc.png`。
+    files: HashMap<String, Bytes>,
 }
 
 impl InMemoryWorld {
-    pub fn new(main_text: String) -> Self {
+    pub fn with_files(main_text: String, files: HashMap<String, Bytes>) -> Self {
         let main = RootedPath::new(
             VirtualRoot::Project,
             VirtualPath::new("main.typ").expect("valid virtual path"),
@@ -49,6 +51,7 @@ impl InMemoryWorld {
             fonts: shared_fonts(),
             main,
             sources,
+            files,
         }
     }
 }
@@ -73,9 +76,10 @@ impl World for InMemoryWorld {
     }
 
     fn file(&self, id: FileId) -> FileResult<Bytes> {
-        Err(FileError::NotFound(
-            id.vpath().get_without_slash().to_string().into(),
-        ))
+        let key = id.vpath().get_without_slash();
+        self.files.get(key).cloned().ok_or_else(|| {
+            FileError::NotFound(id.vpath().get_without_slash().to_string().into())
+        })
     }
 
     fn font(&self, index: usize) -> Option<Font> {

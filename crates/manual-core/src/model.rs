@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::blocks::PanelContent;
+use crate::blocks::{Asset, PanelBackdrop, PanelContent};
 use crate::theme::Theme;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -9,6 +9,12 @@ pub struct Project {
     pub format: Format,
     pub theme: Theme,
     pub panels: Vec<PanelContent>,
+    /// 说明书引用的图片副本，随项目一起保存与渲染。
+    #[serde(default)]
+    pub assets: Vec<Asset>,
+    /// 每个版面的底纹图层。
+    #[serde(default)]
+    pub backgrounds: Vec<PanelBackdrop>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -482,7 +488,7 @@ impl FoldPattern {
             name: "单页 · 无折".into(),
             panels: vec![
                 Panel::strip(0, PanelRole::FrontCover, Side::Outside, 0.0, trim_w, 0),
-                Panel::strip(1, PanelRole::InsideFront, Side::Inside, 0.0, trim_w, 1),
+                Panel::strip(1, PanelRole::BackCover, Side::Inside, 0.0, trim_w, 1),
             ],
             hinges: vec![],
         }
@@ -513,7 +519,7 @@ impl FoldPattern {
             kind: FoldKind::GateFold,
             name: "关门折 · 观音折".into(),
             panels: vec![
-                Panel::strip(0, PanelRole::Page, Side::Outside, 0.0, wing, 5),
+                Panel::strip(0, PanelRole::BackCover, Side::Outside, 0.0, wing, 5),
                 Panel::strip(1, PanelRole::FrontCover, Side::Outside, wing, center, 0),
                 Panel::strip(2, PanelRole::Page, Side::Outside, wing + center, wing, 4),
                 Panel::strip(3, PanelRole::Page, Side::Inside, 0.0, wing, 1),
@@ -539,7 +545,7 @@ impl FoldPattern {
             kind: FoldKind::RollFold,
             name: "宝塔折 · Roll 折".into(),
             panels: vec![
-                Panel::strip(0, PanelRole::Page, Side::Outside, 0.0, inner, 2),
+                Panel::strip(0, PanelRole::BackCover, Side::Outside, 0.0, inner, 2),
                 Panel::strip(1, PanelRole::Page, Side::Outside, inner, middle, 1),
                 Panel::strip(2, PanelRole::FrontCover, Side::Outside, inner + middle, outer, 0),
                 Panel::strip(3, PanelRole::Page, Side::Inside, 0.0, inner, 3),
@@ -570,6 +576,13 @@ impl FoldPattern {
                 h,
                 index as u8,
             ));
+        }
+        // 地图折合拢后正面朝上的右下角作封面，左下角作封底。
+        if let Some(panel) = panels.get_mut(2) {
+            panel.role = PanelRole::FrontCover;
+        }
+        if let Some(panel) = panels.get_mut(3) {
+            panel.role = PanelRole::BackCover;
         }
         for (index, (x, y)) in
             [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)].into_iter().enumerate()
@@ -603,7 +616,13 @@ impl FoldPattern {
         let panels = (0..count)
             .map(|index| Panel {
                 id: index as u8,
-                role: PanelRole::Page,
+                role: if index == 0 {
+                    PanelRole::FrontCover
+                } else if index + 1 == count {
+                    PanelRole::BackCover
+                } else {
+                    PanelRole::Page
+                },
                 side: Side::Outside,
                 x_mm: 0.0,
                 w_mm: trim_w,
@@ -630,9 +649,16 @@ fn equal_strips(
     let w = trim_w / k as f32;
     let mut panels = Vec::with_capacity(k * 2);
     for i in 0..k {
+        let role = if i == 0 {
+            PanelRole::BackCover
+        } else if i + 1 == k {
+            PanelRole::FrontCover
+        } else {
+            PanelRole::Page
+        };
         panels.push(Panel::strip(
             i as u8,
-            PanelRole::Page,
+            role,
             Side::Outside,
             i as f32 * w,
             w,
@@ -764,8 +790,45 @@ mod accordion_tests {
     }
 
     #[test]
-    fn books_round_pages_to_multiple_of_four() {
-        let format = Format::book(
+    fn every_layout_marks_a_front_and_back_cover() {
+        let kinds = [
+            FoldKind::Single,
+            FoldKind::HalfFold,
+            FoldKind::CFold,
+            FoldKind::Accordion,
+            FoldKind::GateFold,
+            FoldKind::RollFold,
+            FoldKind::ParallelFold,
+            FoldKind::CrossFold,
+        ];
+        for kind in kinds {
+            for per_face in [2u16, 3, 4] {
+                let format = Format::sheet(kind, 297.0, 210.0, 3.0, 128, per_face, "test");
+                assert!(
+                    format
+                        .fold
+                        .panels
+                        .iter()
+                        .any(|panel| panel.role == PanelRole::FrontCover),
+                    "{kind:?} 缺少封面"
+                );
+                assert!(
+                    format
+                        .fold
+                        .panels
+                        .iter()
+                        .any(|panel| panel.role == PanelRole::BackCover),
+                    "{kind:?} 缺少封底"
+                );
+            }
+        }
+        let book = Format::book(148.0, 210.0, 3.0, 128, 9, BindingKind::SaddleStitch, "saddle");
+        assert_eq!(book.fold.panels.first().unwrap().role, PanelRole::FrontCover);
+        assert_eq!(book.fold.panels.last().unwrap().role, PanelRole::BackCover);
+    }
+
+    #[test]
+    fn books_round_pages_to_multiple_of_four() {        let format = Format::book(
             148.0,
             210.0,
             3.0,

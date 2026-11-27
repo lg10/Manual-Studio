@@ -39,7 +39,13 @@ pub fn warm_up() {
 
 pub fn compile(project: &Project, mode: RenderMode) -> Result<PagedDocument, String> {
     let source = typst_source(project, mode);
-    let world = InMemoryWorld::new(source);
+    let mut files = HashMap::new();
+    for asset in &project.assets {
+        if let (Some(path), Some(bytes)) = (asset.path(), asset.bytes()) {
+            files.insert(path.trim_start_matches('/').to_string(), typst::foundations::Bytes::new(bytes));
+        }
+    }
+    let world = InMemoryWorld::with_files(source, files);
     let warned = typst::compile(&world);
     match warned.output {
         Ok(document) => Ok(document),
@@ -236,7 +242,70 @@ fn pt_to_mm(pt: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blocks::{Align, Asset, BackdropElement, Block, PanelBackdrop};
     use crate::sample::xr20_leaflet;
+
+    const TINY_PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+    #[test]
+    fn assets_backdrops_and_footers_render() {
+        let mut project = xr20_leaflet();
+        project.assets.push(Asset {
+            id: "dot-1".into(),
+            name: "dot.png".into(),
+            data: TINY_PNG.into(),
+            project_id: None,
+        });
+        let cover = project
+            .panels
+            .iter_mut()
+            .find(|panel| panel.panel_id == 0)
+            .unwrap();
+        if let Some(Block::Figure { asset_id, .. }) = cover
+            .blocks
+            .iter_mut()
+            .find(|block| matches!(block, Block::Figure { .. }))
+        {
+            *asset_id = Some("dot-1".into());
+        }
+        cover.footer = Some("XR-20 · 使用前请阅读".into());
+        cover.footer_align = Align::Center;
+        project.backgrounds.push(PanelBackdrop {
+            panel_id: 0,
+            elements: vec![
+                BackdropElement::Image {
+                    asset_id: "dot-1".into(),
+                    x_mm: 0.0,
+                    y_mm: 0.0,
+                    w_mm: 40.0,
+                    h_mm: 20.0,
+                },
+                BackdropElement::Text {
+                    text: "底纹".into(),
+                    x_mm: 20.0,
+                    y_mm: 30.0,
+                    w_mm: 50.0,
+                    size_pt: 10.0,
+                    color: "#2f4858".into(),
+                    align: Align::Center,
+                },
+            ],
+        });
+
+        let digital = compile(&project, RenderMode::Digital).unwrap();
+        assert_eq!(page_count(&digital), 2);
+        assert!(
+            typst_source(&project, RenderMode::Digital).contains("工作温度"),
+            "数字版应包含正文"
+        );
+        let backdrop = compile(&project, RenderMode::Backdrop).unwrap();
+        assert_eq!(page_count(&backdrop), 2);
+        let backdrop_src = typst_source(&project, RenderMode::Backdrop);
+        assert!(!backdrop_src.contains("工作温度"), "底纹模式应隐藏正文");
+        assert!(backdrop_src.contains("底纹"), "底纹模式应保留底纹元素");
+        let hits = panel_hits(&project, &digital);
+        assert!(hits.iter().any(|hit| hit.kind == "heading"));
+    }
 
     #[test]
     fn panel_hits_stay_inside_pages() {

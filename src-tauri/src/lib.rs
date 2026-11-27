@@ -14,8 +14,8 @@ struct RenderedSheets {
     hits: Vec<manual_core::render::PanelHit>,
 }
 
-fn render_pages(project: &Project) -> Result<RenderedSheets, String> {
-    let document = render::compile(project, RenderMode::Digital)?;
+fn render_pages(project: &Project, mode: RenderMode) -> Result<RenderedSheets, String> {
+    let document = render::compile(project, mode)?;
     let book = project.format.fold.kind.is_book();
     let count = if book {
         render::page_count(&document)
@@ -27,13 +27,22 @@ fn render_pages(project: &Project) -> Result<RenderedSheets, String> {
     for index in 0..count {
         pages.push(engine.encode(render::svg_bytes(&document, index, false)?));
     }
-    let hits = render::panel_hits(project, &document);
+    let hits = if mode == RenderMode::Backdrop {
+        Vec::new()
+    } else {
+        render::panel_hits(project, &document)
+    };
     Ok(RenderedSheets { sheets: pages, hits })
 }
 
 #[tauri::command]
-async fn render_sheets(project: Project) -> Result<RenderedSheets, String> {
-    tauri::async_runtime::spawn_blocking(move || render_pages(&project))
+async fn render_sheets(project: Project, mode: Option<String>) -> Result<RenderedSheets, String> {
+    let mode = if mode.as_deref() == Some("backdrop") {
+        RenderMode::Backdrop
+    } else {
+        RenderMode::Digital
+    };
+    tauri::async_runtime::spawn_blocking(move || render_pages(&project, mode))
         .await
         .map_err(|error| error.to_string())?
 }
@@ -108,7 +117,7 @@ mod tests {
     fn render_sheets_returns_svg_base64() {
         let json = load_sample().unwrap();
         let project: Project = serde_json::from_str(&json).unwrap();
-        let rendered = render_pages(&project).unwrap();
+        let rendered = render_pages(&project, RenderMode::Digital).unwrap();
         assert_eq!(rendered.sheets.len(), 2);
         for payload in rendered.sheets {
             let bytes = base64::engine::general_purpose::STANDARD
@@ -149,11 +158,12 @@ mod tests {
                 kicker: None,
                 heading: Some(format!("第 {} 页", index + 1)),
                 blocks: Vec::new(),
+                ..manual_core::blocks::PanelContent::new(panel.id)
             })
             .collect();
         project.format = format;
 
-        let pages = render_pages(&project).unwrap().sheets;
+        let pages = render_pages(&project, RenderMode::Digital).unwrap().sheets;
         assert_eq!(pages.len(), 8);
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(&pages[0])
@@ -190,6 +200,7 @@ mod tests {
                 kicker: None,
                 heading: Some(format!("区块 {}", index + 1)),
                 blocks: Vec::new(),
+                ..manual_core::blocks::PanelContent::new(panel.id)
             })
             .collect();
         project.format = format;
@@ -231,6 +242,7 @@ mod tests {
                 kicker: None,
                 heading: Some(format!("画板 {}", index + 1)),
                 blocks: Vec::new(),
+                ..manual_core::blocks::PanelContent::new(panel.id)
             })
             .collect();
         project.format = format;

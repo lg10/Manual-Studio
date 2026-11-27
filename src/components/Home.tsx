@@ -24,6 +24,8 @@ import {
   type Workspace,
 } from "../workspace";
 import FormatDiagram from "./FormatDiagram";
+import AssetLibrary from "./AssetLibrary";
+import WindowControls from "./WindowControls";
 
 type Tab = FormatCategory | "mine";
 
@@ -58,6 +60,7 @@ export default function Home({
   const [groupName, setGroupName] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+  const [libraryOpen, setLibraryOpen] = useState(false);
 
   const totalProjects = workspace.groups.reduce(
     (count, group) => count + group.projects.length,
@@ -214,8 +217,8 @@ export default function Home({
 
   return (
     <div className="home">
-      <header className="topbar">
-        <div className="brand">
+      <header className="topbar" data-tauri-drag-region>
+        <div className="brand" data-tauri-drag-region>
           <span className="mark">M</span>
           <div>
             <strong>Manual Studio</strong>
@@ -228,6 +231,9 @@ export default function Home({
           <span className="chip">{totalSpecs} 个版式</span>
         </div>
         <div className="topbar-actions">
+          <button className="ghost" onClick={() => setLibraryOpen(true)}>
+            资源库
+          </button>
           <button
             className="primary"
             onClick={() => startDraft(workspace.groups[0]?.id ?? "")}
@@ -235,6 +241,7 @@ export default function Home({
           >
             新建说明书
           </button>
+          <WindowControls />
         </div>
       </header>
 
@@ -659,6 +666,22 @@ export default function Home({
             </div>
           </div>
         </div>
+      )}
+
+      {libraryOpen && (
+        <AssetLibrary
+          workspace={workspace}
+          onUpload={(asset) =>
+            onChange({ ...workspace, assets: [...workspace.assets, asset] })
+          }
+          onDelete={(assetId) =>
+            onChange({
+              ...workspace,
+              assets: workspace.assets.filter((item) => item.id !== assetId),
+            })
+          }
+          onClose={() => setLibraryOpen(false)}
+        />
       )}
     </div>
   );

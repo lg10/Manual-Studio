@@ -1,6 +1,7 @@
 import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { BindingKind, Panel, PanelRole, Project } from "../types";
 import { BINDING_LABELS, formatPages, isBook, panelsOn } from "../types";
+import { useCanvasZoom } from "../useCanvasZoom";
 
 const STAGE_WIDTH = 640;
 const DEFAULT_YAW = -24;
@@ -16,15 +17,22 @@ export default function Preview3D({
   project,
   textures,
   loading,
+  zoom,
+  onZoom,
 }: {
   project: Project;
   textures: string[] | null;
   loading: boolean;
+  zoom: number;
+  onZoom: (next: number) => void;
 }) {
   const [progress, setProgress] = useState(0);
   const [yaw, setYaw] = useState(DEFAULT_YAW);
   const [pitch, setPitch] = useState(DEFAULT_PITCH);
+  const [dragging, setDragging] = useState(false);
   const drag = useRef<{ x: number; y: number } | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  useCanvasZoom(scrollRef, zoom, onZoom, ".preview-frame");
 
   const format = project.format;
   const kind = format.fold.kind ?? "CFold";
@@ -69,6 +77,8 @@ export default function Preview3D({
   let note = "";
   let leftLabel = "展开";
   let rightLabel = "合起";
+  /** 旋转中轴（px，相对 orbit 左上角）；null 表示画面中心。 */
+  let pivotX: number | null = null;
 
   if (book) {
     const count = formatPages(format);
@@ -80,6 +90,9 @@ export default function Preview3D({
       rightLabel = "铺开";
       note =
         "卡套 / 抽拉式：内页作为独立卡片与底板一起排版，按阅读顺序逐张输出。";
+      const meanShift =
+        (progress / 100) * 26 * ((count - 1) / 2) - (count * 26) / 4;
+      pivotX = pageW / 2 + meanShift;
       body = (
         <div className="fan-stage" style={{ width: pageW + 220, height: pageH + 40 }}>
           {Array.from({ length: count }).map((_, index) => (
@@ -196,6 +209,8 @@ export default function Preview3D({
   } else if (kind === "HalfFold") {
     const [leftIn, rightIn] = inside;
     const [leftOut, rightOut] = outside;
+    // 折合后剩左半幅，中轴随之移到左半幅中心。
+    pivotX = STAGE_WIDTH * (0.5 - 0.25 * fold);
     body = (
       <div className="fold-row" style={{ width: STAGE_WIDTH, height }}>
         {twoSided(leftIn, leftOut, true, {
@@ -220,6 +235,10 @@ export default function Preview3D({
     const cOut = outside[1];
     const lOut = outside[0];
     const rOut = outside[2];
+    if (c) {
+      const foldedCenter = (l?.w_mm ?? 0) * pxPerMm + (c.w_mm * pxPerMm) / 2;
+      pivotX = STAGE_WIDTH / 2 + (foldedCenter - STAGE_WIDTH / 2) * fold;
+    }
     body = (
       <div className="fold-row" style={{ width: STAGE_WIDTH, height }}>
         {l &&
@@ -253,6 +272,7 @@ export default function Preview3D({
       w: panel.w_mm * pxPerMm,
     }));
     body = pleatStage(cells, height, fold, () => -1);
+    if (cells.length > 0) pivotX = cells[0].w / 2;
     note =
       "宝塔折：三块依次向内收叠，宽度逐层递减（内窄外宽），避免折后鼓包。";
   } else if (kind === "Accordion" || kind === "ParallelFold") {
@@ -269,6 +289,7 @@ export default function Preview3D({
       fold,
       kind === "Accordion" ? (i) => (i % 2 === 1 ? 1 : -1) : () => -1,
     );
+    if (mapped.length > 0) pivotX = mapped[0].w / 2;
     note =
       kind === "Accordion"
         ? `风琴折：每面 ${outside.length} 块等宽画板交替山折与谷折，全部折合后叠成一叠。`
@@ -287,6 +308,14 @@ export default function Preview3D({
     const coverAmount = Math.max(Math.min((progress - 45) / 55, 1), 0);
     const tuck = tuckAmount * 180;
     const cover = coverAmount * 180;
+
+    if (kind === "CFold" && frontIn && backIn) {
+      // 折合后中页居中：中轴从展开中心滑到中页中心。
+      const foldedCenter =
+        frontIn.w_mm * pxPerMm + (backIn.w_mm * pxPerMm) / 2;
+      const amount = Math.max(tuckAmount, coverAmount);
+      pivotX = STAGE_WIDTH / 2 + (foldedCenter - STAGE_WIDTH / 2) * amount;
+    }
 
     if (kind === "CFold" && frontIn && backIn && tuckIn) {
       body = (
@@ -374,49 +403,57 @@ export default function Preview3D({
   }
 
   return (
-    <div className="preview-wrap">
-      <div
-        className="orbit-viewport"
-        style={{ height: stageHeight }}
-        onPointerDown={(event) => {
-          if (event.button !== 0) return;
-          drag.current = { x: event.clientX, y: event.clientY };
-          event.currentTarget.setPointerCapture(event.pointerId);
-        }}
-        onPointerMove={(event) => {
-          const last = drag.current;
-          if (!last) return;
-          const dx = event.clientX - last.x;
-          const dy = event.clientY - last.y;
-          drag.current = { x: event.clientX, y: event.clientY };
-          setYaw((value) => value + dx * 0.45);
-          setPitch((value) => Math.max(-75, Math.min(75, value - dy * 0.35)));
-        }}
-        onPointerUp={() => {
-          drag.current = null;
-        }}
-        onPointerCancel={() => {
-          drag.current = null;
-        }}
-        onDoubleClick={() => {
-          setYaw(DEFAULT_YAW);
-          setPitch(DEFAULT_PITCH);
-        }}
-      >
+    <div className="preview-wrap" ref={scrollRef}>
+      <div className="preview-frame" style={{ zoom }}>
         <div
-          className="orbit"
-          style={{ transform: `rotateX(${pitch}deg) rotateY(${yaw}deg)` }}
+          className="orbit-viewport"
+          style={{ height: stageHeight }}
+          onPointerDown={(event) => {
+            if (event.button !== 0) return;
+            drag.current = { x: event.clientX, y: event.clientY };
+            setDragging(true);
+            event.currentTarget.setPointerCapture(event.pointerId);
+          }}
+          onPointerMove={(event) => {
+            const last = drag.current;
+            if (!last) return;
+            const dx = event.clientX - last.x;
+            const dy = event.clientY - last.y;
+            drag.current = { x: event.clientX, y: event.clientY };
+            setYaw((value) => value + dx * 0.45);
+            setPitch((value) => Math.max(-75, Math.min(75, value + dy * 0.35)));
+          }}
+          onPointerUp={() => {
+            drag.current = null;
+            setDragging(false);
+          }}
+          onPointerCancel={() => {
+            drag.current = null;
+            setDragging(false);
+          }}
+          onDoubleClick={() => {
+            setYaw(DEFAULT_YAW);
+            setPitch(DEFAULT_PITCH);
+          }}
         >
-          {body}
-        </div>
-        <span className="orbit-hint">拖动旋转 · 双击复位</span>
-        {!textures && loading && (
-          <div className="preview-loading">
-            <span className="spinner" />
-            <strong>正在生成 3D 样张…</strong>
-            <span>排版完成后即可拖动旋转</span>
+          <div
+            className={`orbit ${dragging ? "dragging" : ""}`}
+            style={{
+              transform: `rotateX(${pitch}deg) rotateY(${yaw}deg)`,
+              transformOrigin: pivotX != null ? `${pivotX}px 50%` : undefined,
+            }}
+          >
+            {body}
           </div>
-        )}
+          <span className="orbit-hint">拖动旋转 · 双击复位</span>
+          {!textures && loading && (
+            <div className="preview-loading">
+              <span className="spinner" />
+              <strong>正在生成 3D 样张…</strong>
+              <span>排版完成后即可拖动旋转</span>
+            </div>
+          )}
+        </div>
       </div>
 
       {slider && (

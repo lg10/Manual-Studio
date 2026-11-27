@@ -173,6 +173,11 @@ button:disabled {
   min-height: 0;
 }
 
+/* 显式列位，避免 display:none 的边栏让中栏被自动排进 0 宽列 */
+.rail { grid-column: 1; }
+.stage { grid-column: 2; }
+.inspector { grid-column: 3; }
+
 .rail {
   border-right: 1px solid var(--line);
   padding: 18px 16px;
@@ -1060,8 +1065,13 @@ button.mini.danger {
   position: absolute;
   top: 0;
   bottom: 0;
-  display: grid;
-  place-items: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  line-height: 1;
+  text-align: center;
   pointer-events: none;
   color: rgba(214, 78, 22, 0.2);
   font-size: clamp(42px, 6.4vw, 96px);
@@ -2045,4 +2055,359 @@ button.mini.danger {
   100% {
     box-shadow: 0 0 0 2px rgba(255, 107, 53, 0);
   }
+}
+
+/* ===== 自定义窗口 ===== */
+.window-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 4px;
+}
+
+.window-controls button {
+  width: 30px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.window-controls svg {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+}
+
+.window-controls button:hover {
+  background: #2a2d32;
+  color: var(--ink);
+}
+
+.window-controls .close:hover {
+  background: rgba(255, 93, 70, 0.85);
+  color: #fff;
+}
+
+/* ===== 可折叠双栏 ===== */
+.workspace.rail-collapsed {
+  grid-template-columns: 0 minmax(0, 1fr) 396px;
+}
+
+.workspace.inspector-collapsed {
+  grid-template-columns: 238px minmax(0, 1fr) 0;
+}
+
+.workspace.rail-collapsed.inspector-collapsed {
+  grid-template-columns: 0 minmax(0, 1fr) 0;
+}
+
+.workspace.rail-collapsed .rail,
+.workspace.inspector-collapsed .inspector {
+  display: none;
+}
+
+button.rail-toggle {
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  display: grid;
+  place-items: center;
+}
+
+button.rail-toggle.off {
+  opacity: 0.55;
+}
+
+.backdrop-tools {
+  display: flex;
+  gap: 6px;
+}
+
+/* ===== 预览缩放 ===== */
+.preview-frame {
+  width: 100%;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.orbit.dragging {
+  transition: none;
+}
+
+/* ===== 页眉页脚对齐 ===== */
+.align-seg button {
+  padding: 4px 0;
+  min-width: 34px;
+}
+
+.field-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+/* ===== 图位选图 ===== */
+.figure-pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.figure-thumb {
+  width: 64px;
+  height: 48px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: 1px dashed #3c4148;
+  border-radius: 6px;
+  background: #2a2e33;
+  color: #a6a29b;
+  font-size: 10.5px;
+}
+
+.figure-thumb.has-image {
+  border-style: solid;
+}
+
+.figure-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.figure-pick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* ===== 资源库 ===== */
+.asset-modal {
+  width: min(880px, 100%);
+}
+
+.asset-upload {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.asset-upload select {
+  width: auto;
+  min-width: 180px;
+}
+
+.asset-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.asset-group h3 {
+  margin: 0 0 8px;
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.asset-group h3 span {
+  font-variant-numeric: tabular-nums;
+}
+
+.asset-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+  gap: 10px;
+}
+
+.asset-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.asset-card.pickable {
+  cursor: pointer;
+}
+
+.asset-card.pickable:hover {
+  border-color: var(--accent);
+}
+
+.asset-card img {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  border-radius: 6px;
+  background: #0c0d0f;
+}
+
+.asset-name {
+  color: var(--muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ===== 底纹编辑 ===== */
+.backdrop-layer {
+  position: absolute;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.backdrop-elements {
+  position: absolute;
+  inset: 0;
+  container-type: inline-size;
+  pointer-events: auto;
+}
+
+.backdrop-item {
+  position: absolute;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.backdrop-item:active {
+  cursor: grabbing;
+}
+
+.backdrop-item.image {
+  overflow: hidden;
+  border-radius: 2px;
+}
+
+.backdrop-item.image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.backdrop-item.active {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.backdrop-missing {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  background: #9aa0a6;
+  color: #2c2f33;
+  font-size: 11px;
+}
+
+.backdrop-add {
+  display: flex;
+  gap: 6px;
+}
+
+.backdrop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.backdrop-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  color: #c9c6bf;
+  font-size: 11.5px;
+}
+
+.backdrop-row:hover {
+  background: var(--panel);
+}
+
+.backdrop-row.active {
+  background: var(--accent-soft);
+  border-color: rgba(255, 107, 53, 0.4);
+  color: #fff;
+}
+
+.backdrop-kind {
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+
+.backdrop-label {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.backdrop-pos {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.backdrop-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.backdrop-fields input[type="color"] {
+  height: 32px;
+  padding: 2px;
+}
+
+/* ===== 封面 / 封底水印 ===== */
+.panel-mark.role-mark {
+  color: rgba(214, 78, 22, 0.28);
+}
+
+.panel-mark em {
+  font-style: normal;
+  font-size: clamp(10px, 1.1vw, 16px);
+  letter-spacing: 0.2em;
+  color: rgba(214, 78, 22, 0.5);
+}
+
+.page-number.role-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.page-number em {
+  font-style: normal;
+  opacity: 0.72;
+  letter-spacing: 0.06em;
 }

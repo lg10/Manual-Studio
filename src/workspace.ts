@@ -1,10 +1,13 @@
 import type {
+  Asset,
+  BackdropElement,
   BindingKind,
   FoldDir,
   FoldKind,
   Format,
   Hinge,
   Panel,
+  PanelBackdrop,
   PanelContent,
   PanelRole,
   Project,
@@ -34,6 +37,17 @@ export interface Preset {
 export interface Workspace {
   groups: Group[];
   presets: Preset[];
+  /** 资源库：按说明书分组，跨组可选。 */
+  assets: Asset[];
+}
+
+export function assetCategory(asset: Asset, workspace: Workspace): string {
+  if (!asset.project_id) return "未分组";
+  for (const group of workspace.groups) {
+    const hit = group.projects.find((item) => item.id === asset.project_id);
+    if (hit) return hit.name;
+  }
+  return "未分组";
 }
 
 export function newId(): string {
@@ -97,7 +111,9 @@ function equalStrips(trimW: number, perFace: number, alternating: boolean) {
   const w = trimW / k;
   const panels: Panel[] = [];
   for (let i = 0; i < k; i++) {
-    panels.push(strip(i, "Page", "Outside", i * w, w, i));
+    const role: PanelRole =
+      i === 0 ? "BackCover" : i + 1 === k ? "FrontCover" : "Page";
+    panels.push(strip(i, role, "Outside", i * w, w, i));
   }
   for (let i = 0; i < k; i++) {
     panels.push(strip(k + i, "Page", "Inside", i * w, w, 2 * k - 1 - i));
@@ -135,7 +151,7 @@ export function buildFold(
         name: "单页 · 无折",
         panels: [
           strip(0, "FrontCover", "Outside", 0, trimW, 0),
-          strip(1, "InsideFront", "Inside", 0, trimW, 1),
+          strip(1, "BackCover", "Inside", 0, trimW, 1),
         ],
         hinges: [],
       };
@@ -188,7 +204,7 @@ export function buildFold(
         kind,
         name: "关门折 · 观音折",
         panels: [
-          strip(0, "Page", "Outside", 0, wing, 5),
+          strip(0, "BackCover", "Outside", 0, wing, 5),
           strip(1, "FrontCover", "Outside", wing, center, 0),
           strip(2, "Page", "Outside", wing + center, wing, 4),
           strip(3, "Page", "Inside", 0, wing, 1),
@@ -209,7 +225,7 @@ export function buildFold(
         kind,
         name: "宝塔折 · Roll 折",
         panels: [
-          strip(0, "Page", "Outside", 0, inner, 2),
+          strip(0, "BackCover", "Outside", 0, inner, 2),
           strip(1, "Page", "Outside", inner, middle, 1),
           strip(2, "FrontCover", "Outside", inner + middle, outer, 0),
           strip(3, "Page", "Inside", 0, inner, 3),
@@ -235,6 +251,9 @@ export function buildFold(
       corners.forEach(([x, y], index) => {
         panels.push(area(index, "Outside", x, y, w, h, index));
       });
+      // 地图折合拢后正面朝上的右下角作封面，左下角作封底。
+      panels[2].role = "FrontCover";
+      panels[3].role = "BackCover";
       corners.forEach(([x, y], index) => {
         panels.push(area(4 + index, "Inside", x, y, w, h, 4 + index));
       });
@@ -287,7 +306,12 @@ export function buildBookFormat(
   for (let index = 0; index < count; index++) {
     panels.push({
       id: index,
-      role: "Page",
+      role:
+        index === 0
+          ? "FrontCover"
+          : index === count - 1
+            ? "BackCover"
+            : "Page",
       side: "Outside",
       x_mm: 0,
       w_mm: trimW,
@@ -346,6 +370,8 @@ export function createProject(name: string, format: Format, theme: Theme): Proje
     meta: { title: name, model: "", revision: "REV A", date: stamp },
     format,
     theme,
+    assets: [],
+    backgrounds: [],
     panels: format.fold.panels.map((panel) => ({
       panel_id: panel.id,
       kicker: null,
@@ -353,6 +379,9 @@ export function createProject(name: string, format: Format, theme: Theme): Proje
         panel.role === "FrontCover" || (format.fold.kind === "Book" && panel.id === 0)
           ? name
           : null,
+      header_align: "left",
+      footer: null,
+      footer_align: "left",
       blocks: [],
     })),
   };
@@ -390,23 +419,44 @@ export function applyFormat(project: Project, format: Format): Project {
     byReading.set(panel.reading_index, content);
   }
 
-  const panels = format.fold.panels.map((panel) => {
+  const panels: PanelContent[] = [];
+  const backgrounds: PanelBackdrop[] = [];
+  const oldBackgrounds = project.backgrounds ?? [];
+  for (const panel of format.fold.panels) {
     let previous: PanelContent | undefined;
+    let previousPanel: Panel | undefined;
     if (oldKind === "Book" || newKind === "Book") {
       previous = byReading.get(panel.reading_index);
+      previousPanel = oldPanels.find(
+        (item) => item.reading_index === panel.reading_index,
+      );
     } else if (oldKind === "CFold" && newKind === "CFold") {
       previous = byRole.get(panel.role);
+      previousPanel = oldPanels.find((item) => item.role === panel.role);
     } else {
-      previous = byPos.get(`${panel.side}:${ordinalOf(format.fold.panels, panel)}`);
+      const key = `${panel.side}:${ordinalOf(format.fold.panels, panel)}`;
+      previous = byPos.get(key);
+      previousPanel = oldPanels.find(
+        (item) => `${item.side}:${ordinalOf(oldPanels, item)}` === key,
+      );
     }
-    return {
+    panels.push({
       panel_id: panel.id,
       kicker: previous?.kicker ?? null,
       heading: previous?.heading ?? null,
+      header_align: previous?.header_align ?? "left",
+      footer: previous?.footer ?? null,
+      footer_align: previous?.footer_align ?? "left",
       blocks: previous?.blocks ?? [],
-    };
-  });
-  return { ...project, format, panels };
+    });
+    const backdrop = previousPanel
+      ? oldBackgrounds.find((item) => item.panel_id === previousPanel.id)
+      : undefined;
+    if (backdrop && backdrop.elements.length > 0) {
+      backgrounds.push({ panel_id: panel.id, elements: backdrop.elements });
+    }
+  }
+  return { ...project, format, panels, backgrounds };
 }
 
 function normalizeFormat(format: Format): Format {
@@ -437,6 +487,31 @@ function normalizeFormat(format: Format): Format {
   };
 }
 
+function normalizeContent(content: PanelContent): PanelContent {
+  return {
+    ...content,
+    header_align: content.header_align ?? "left",
+    footer: content.footer ?? null,
+    footer_align: content.footer_align ?? "left",
+    blocks: (content.blocks ?? []).map((block) =>
+      block.kind === "figure" ? { ...block, asset_id: block.asset_id ?? null } : block,
+    ),
+  };
+}
+
+function normalizeProject(project: Project): Project {
+  return {
+    ...project,
+    format: normalizeFormat(project.format),
+    panels: (project.panels ?? []).map(normalizeContent),
+    assets: project.assets ?? [],
+    backgrounds: (project.backgrounds ?? []).map((backdrop) => ({
+      ...backdrop,
+      elements: (backdrop.elements ?? []) as BackdropElement[],
+    })),
+  };
+}
+
 export function normalizeWorkspace(workspace: Workspace): Workspace {
   return {
     groups: (workspace.groups ?? []).map((group) => ({
@@ -444,15 +519,14 @@ export function normalizeWorkspace(workspace: Workspace): Workspace {
       name: group.name ?? "未命名分组",
       projects: (group.projects ?? []).map((item) => ({
         ...item,
-        project: item.project?.format
-          ? { ...item.project, format: normalizeFormat(item.project.format) }
-          : item.project,
+        project: item.project ? normalizeProject(item.project) : item.project,
       })),
     })),
     presets: (workspace.presets ?? []).map((preset) => ({
       ...preset,
       format: normalizeFormat(preset.format),
     })),
+    assets: workspace.assets ?? [],
   };
 }
 
@@ -469,6 +543,7 @@ export function seedWorkspace(sample: Project): Workspace {
       { id: "default", name: "我的说明书", projects: [] },
     ],
     presets: [],
+    assets: [],
   };
 }
 

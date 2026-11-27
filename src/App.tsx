@@ -8,6 +8,9 @@ import {
   saveWorkspaceText,
 } from "./api";
 import type {
+  Align,
+  Asset,
+  BackdropElement,
   Block,
   CalloutLevel,
   FoldKind,
@@ -25,10 +28,12 @@ import {
   isBook,
   panelsOn,
 } from "./types";
-import FlatView from "./components/FlatView";
+import FlatView, { type ElementSelection } from "./components/FlatView";
+import AssetLibrary from "./components/AssetLibrary";
 import FormatDialog from "./components/FormatDialog";
 import Home from "./components/Home";
 import Preview3D from "./components/Preview3D";
+import WindowControls from "./components/WindowControls";
 import {
   applyFormat,
   newId,
@@ -38,7 +43,13 @@ import {
   type Workspace,
 } from "./workspace";
 
-type ViewMode = "edit" | "preview";
+type ViewMode = "edit" | "backdrop" | "preview";
+
+type LibraryState =
+  | { mode: "manage" }
+  | { mode: "figure"; index: number }
+  | { mode: "backdrop" }
+  | null;
 
 const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 8;
@@ -69,6 +80,11 @@ export default function App() {
   const [zoom, setZoom] = useState(1);
   const [marks, setMarks] = useState(true);
   const [dirty, setDirty] = useState(false);
+  const [railOpen, setRailOpen] = useState(true);
+  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [library, setLibrary] = useState<LibraryState>(null);
+  const [backdropSelection, setBackdropSelection] = useState<ElementSelection | null>(null);
+  const renderedMode = useRef<"digital" | "backdrop" | null>(null);
   const [rendering, setRendering] = useState(false);
   const [exporting, setExporting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -132,16 +148,20 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [workspace]);
 
+  const renderMode = view === "backdrop" ? "backdrop" : "digital";
+
   useEffect(() => {
-    if (!project || !dirty || !runningInTauri()) return;
+    if (!project || !runningInTauri()) return;
+    if (!dirty && renderedMode.current === renderMode) return;
     let cancelled = false;
     setRendering(true);
     const timer = setTimeout(async () => {
       try {
-        const result = await renderSheets(project);
+        const result = await renderSheets(project, renderMode);
         if (cancelled) return;
         setTextures(result.sheets);
         setHits(result.hits);
+        renderedMode.current = renderMode;
         setDirty(false);
       } catch (reason) {
         if (!cancelled) setError(String(reason));
@@ -153,7 +173,7 @@ export default function App() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [project, dirty]);
+  }, [project, dirty, renderMode]);
 
   useEffect(() => {
     if (!entering) return;
@@ -188,9 +208,29 @@ export default function App() {
     [project, selected],
   );
 
+  /** 工程内只保留被引用的资源副本，渲染与导出自带图片数据。 */
+  const syncAssets = (next: Project): Project => {
+    if (!workspace) return next;
+    const ids = new Set<string>();
+    for (const content of next.panels) {
+      for (const block of content.blocks) {
+        if (block.kind === "figure" && block.asset_id) ids.add(block.asset_id);
+      }
+    }
+    for (const backdrop of next.backgrounds ?? []) {
+      for (const element of backdrop.elements) {
+        if (element.kind === "image") ids.add(element.asset_id);
+      }
+    }
+    return {
+      ...next,
+      assets: workspace.assets.filter((asset) => ids.has(asset.id)),
+    };
+  };
+
   const updateProject = (next: Project) => {
     if (!workspace || !active) return;
-    setWorkspace(replaceProject(workspace, active.groupId, active.projectId, next));
+    setWorkspace(replaceProject(workspace, active.groupId, active.projectId, syncAssets(next)));
     setDirty(true);
   };
 
@@ -202,6 +242,89 @@ export default function App() {
         panel.panel_id === panelId ? next : panel,
       ),
     });
+  };
+
+  const backdropElements = (panelId: number): BackdropElement[] =>
+    project?.backgrounds?.find((item) => item.panel_id === panelId)?.elements ?? [];
+
+  const setBackdropElements = (panelId: number, elements: BackdropElement[]) => {
+    if (!project) return;
+    const rest = (project.backgrounds ?? []).filter((item) => item.panel_id !== panelId);
+    updateProject({
+      ...project,
+      backgrounds: elements.length > 0
+        ? [...rest, { panel_id: panelId, elements }]
+        : rest,
+    });
+  };
+
+  const selectedPanelSize = () => {
+    const panel = project?.format.fold.panels.find((item) => item.id === selected);
+    return {
+      w: panel?.w_mm ?? project?.format.trim_w_mm ?? 100,
+      h: panel && panel.h_mm && panel.h_mm > 0
+        ? panel.h_mm
+        : project?.format.trim_h_mm ?? 100,
+    };
+  };
+
+  const addBackdropImage = (asset: Asset) => {
+    if (!project) return;
+    const { w, h } = selectedPanelSize();
+    const elements = backdropElements(selected);
+    const next = [
+      ...elements,
+      {
+        kind: "image" as const,
+        asset_id: asset.id,
+        x_mm: Math.round(w * 0.15),
+        y_mm: Math.round(h * 0.15),
+        w_mm: Math.round(w * 0.7),
+        h_mm: Math.round(h * 0.35),
+      },
+    ];
+    setBackdropElements(selected, next);
+    setBackdropSelection({ panelId: selected, index: next.length - 1 });
+    setToast(`已添加底纹图片：${asset.name}`);
+  };
+
+  const addBackdropText = () => {
+    if (!project) return;
+    const { w, h } = selectedPanelSize();
+    const elements = backdropElements(selected);
+    const next = [
+      ...elements,
+      {
+        kind: "text" as const,
+        text: "底纹文字",
+        x_mm: Math.round(w * 0.1),
+        y_mm: Math.round(h * 0.1),
+        w_mm: Math.round(w * 0.8),
+        size_pt: 14,
+        color: "#2f4858",
+        align: "left" as Align,
+      },
+    ];
+    setBackdropElements(selected, next);
+    setBackdropSelection({ panelId: selected, index: next.length - 1 });
+  };
+
+  const pickAsset = (asset: Asset) => {
+    if (!library) return;
+    if (library.mode === "figure" && project) {
+      const content = project.panels.find((item) => item.panel_id === selected);
+      if (content) {
+        const blocks = content.blocks.map((block, index) =>
+          index === library.index && block.kind === "figure"
+            ? { ...block, asset_id: asset.id }
+            : block,
+        );
+        updatePanel(selected, { ...content, blocks });
+      }
+    } else if (library.mode === "backdrop") {
+      addBackdropImage(asset);
+    }
+    setLibrary(null);
   };
 
   const openProject = (groupId: string, projectId: string, project: Project) => {
@@ -217,6 +340,8 @@ export default function App() {
     setView("edit");
     setZoom(1);
     setFocus(null);
+    setBackdropSelection(null);
+    renderedMode.current = null;
     if (runningInTauri()) {
       setTextures(null);
       setHits([]);
@@ -234,6 +359,9 @@ export default function App() {
     setZoom(1);
     setHits([]);
     setFocus(null);
+    setBackdropSelection(null);
+    setLibrary(null);
+    renderedMode.current = null;
     if (runningInTauri()) setTextures(null);
   };
 
@@ -336,10 +464,13 @@ export default function App() {
 
   return (
     <div className="app">
-      <header className="topbar">
+      <header className="topbar" data-tauri-drag-region>
         <div className="topbar-actions">
           <button className="ghost" onClick={leaveProject}>
             ← 工作台
+          </button>
+          <button className="ghost" onClick={() => setLibrary({ mode: "manage" })}>
+            资源库
           </button>
         </div>
         <div className="topbar-meta">
@@ -375,6 +506,7 @@ export default function App() {
           >
             {exporting === "print" ? "导出中…" : "印刷版 PDF"}
           </button>
+          <WindowControls />
         </div>
       </header>
 
@@ -384,7 +516,11 @@ export default function App() {
         </div>
       )}
 
-      <main className="workspace">
+      <main
+        className={`workspace ${railOpen ? "" : "rail-collapsed"} ${
+          inspectorOpen ? "" : "inspector-collapsed"
+        }`}
+      >
         <aside className="rail">
           <section>
             <div className="rail-head">
@@ -473,6 +609,13 @@ export default function App() {
 
         <section className="stage">
           <div className="stage-toolbar">
+            <button
+              className={`mini rail-toggle ${railOpen ? "" : "off"}`}
+              onClick={() => setRailOpen((value) => !value)}
+              title={railOpen ? "收起左侧面板" : "展开左侧面板"}
+            >
+              ◧
+            </button>
             <div className="segmented">
               <button
                 className={view === "edit" ? "on" : ""}
@@ -481,37 +624,57 @@ export default function App() {
                 编辑
               </button>
               <button
+                className={view === "backdrop" ? "on" : ""}
+                onClick={() => {
+                  setView("backdrop");
+                  setBackdropSelection(null);
+                }}
+              >
+                底纹
+              </button>
+              <button
                 className={view === "preview" ? "on" : ""}
                 onClick={() => setView("preview")}
               >
                 预览
               </button>
             </div>
-            {view === "edit" && (
-              <div className="zoom-control" title="滚轮平移 · ⌘/Ctrl+滚轮或双指捏合缩放">
+            {view === "backdrop" && (
+              <div className="backdrop-tools">
                 <button
-                  className="mini"
-                  onClick={() => zoomBy(1 / ZOOM_STEP)}
-                  disabled={zoom <= MIN_ZOOM}
+                  className="ghost"
+                  onClick={() => setLibrary({ mode: "backdrop" })}
                 >
-                  −
+                  + 图片
                 </button>
-                <button
-                  className="zoom-value"
-                  onClick={() => applyZoom(1)}
-                  title="点击恢复 100%"
-                >
-                  {Math.round(zoom * 100)}%
-                </button>
-                <button
-                  className="mini"
-                  onClick={() => zoomBy(ZOOM_STEP)}
-                  disabled={zoom >= MAX_ZOOM}
-                >
-                  +
+                <button className="ghost" onClick={addBackdropText}>
+                  + 文字
                 </button>
               </div>
             )}
+            <div className="zoom-control" title="滚轮平移 · ⌘/Ctrl+滚轮或双指捏合缩放">
+              <button
+                className="mini"
+                onClick={() => zoomBy(1 / ZOOM_STEP)}
+                disabled={zoom <= MIN_ZOOM}
+              >
+                −
+              </button>
+              <button
+                className="zoom-value"
+                onClick={() => applyZoom(1)}
+                title="点击恢复 100%"
+              >
+                {Math.round(zoom * 100)}%
+              </button>
+              <button
+                className="mini"
+                onClick={() => zoomBy(ZOOM_STEP)}
+                disabled={zoom >= MAX_ZOOM}
+              >
+                +
+              </button>
+            </div>
             {view === "edit" && (
               <label className="mark-toggle">
                 <input
@@ -527,13 +690,30 @@ export default function App() {
                 ? book
                   ? "书册按页显示；点击页面编辑内容"
                   : "上面外面、下面里面；点击画板编辑内容"
-                : kind === "CrossFold" || kind === "Single"
-                  ? "拖动旋转查看 · 双击复位"
-                  : "拖动旋转 360° · 滑杆控制开合"}
+                : view === "backdrop"
+                  ? "底纹模式：正文已隐藏，拖动图片或文字调整位置"
+                  : kind === "CrossFold" || kind === "Single"
+                    ? "拖动旋转查看 · 双击复位 · ⌘/Ctrl+滚轮缩放"
+                    : "拖动旋转 360° · 滑杆控制开合 · ⌘/Ctrl+滚轮缩放"}
             </span>
+            <button
+              className={`mini rail-toggle ${inspectorOpen ? "" : "off"}`}
+              onClick={() => setInspectorOpen((value) => !value)}
+              title={inspectorOpen ? "收起右侧编辑框" : "展开右侧编辑框"}
+            >
+              ◨
+            </button>
           </div>
 
-          {view === "edit" ? (
+          {view === "preview" ? (
+            <Preview3D
+              project={project}
+              textures={textures}
+              loading={rendering}
+              zoom={zoom}
+              onZoom={applyZoom}
+            />
+          ) : (
             <FlatView
               project={project}
               textures={textures}
@@ -545,24 +725,51 @@ export default function App() {
               onZoom={applyZoom}
               onSelect={selectPanel}
               onHit={focusHit}
+              backdropMode={view === "backdrop"}
+              backdropSelection={backdropSelection}
+              onSelectBackdrop={setBackdropSelection}
+              onBackdropChange={setBackdropElements}
             />
-          ) : (
-            <Preview3D project={project} textures={textures} loading={rendering} />
           )}
         </section>
 
         <aside className="inspector">
-          {content && (
-            <PanelEditor
-              key={content.panel_id}
-              content={content}
-              format={format}
-              focus={
-                focus && focus.panelId === content.panel_id ? focus : null
-              }
-              onChange={(next) => updatePanel(content.panel_id, next)}
-            />
-          )}
+          {content &&
+            (view === "backdrop" ? (
+              <BackdropEditor
+                key={`bd-${content.panel_id}`}
+                panel={format.fold.panels.find((item) => item.id === content.panel_id)}
+                elements={backdropElements(content.panel_id)}
+                assets={project.assets ?? []}
+                selectedIndex={
+                  backdropSelection?.panelId === content.panel_id
+                    ? backdropSelection.index
+                    : null
+                }
+                onSelect={(index) =>
+                  setBackdropSelection(
+                    index == null
+                      ? null
+                      : { panelId: content.panel_id, index },
+                  )
+                }
+                onChange={(elements) => setBackdropElements(content.panel_id, elements)}
+                onAddImage={() => setLibrary({ mode: "backdrop" })}
+                onAddText={addBackdropText}
+              />
+            ) : (
+              <PanelEditor
+                key={content.panel_id}
+                content={content}
+                format={format}
+                assets={project.assets ?? []}
+                focus={
+                  focus && focus.panelId === content.panel_id ? focus : null
+                }
+                onChange={(next) => updatePanel(content.panel_id, next)}
+                onPickFigure={(index) => setLibrary({ mode: "figure", index })}
+              />
+            ))}
         </aside>
       </main>
 
@@ -599,6 +806,25 @@ export default function App() {
         />
       )}
 
+      {library && (
+        <AssetLibrary
+          workspace={workspace}
+          initialProjectId={active.projectId}
+          pick={library.mode !== "manage"}
+          onUpload={(asset) =>
+            setWorkspace({ ...workspace, assets: [...workspace.assets, asset] })
+          }
+          onDelete={(assetId) =>
+            setWorkspace({
+              ...workspace,
+              assets: workspace.assets.filter((item) => item.id !== assetId),
+            })
+          }
+          onPick={pickAsset}
+          onClose={() => setLibrary(null)}
+        />
+      )}
+
       {toast && (
         <div className="toast" onClick={() => setToast(null)}>
           {toast}
@@ -611,13 +837,17 @@ export default function App() {
 function PanelEditor({
   content,
   format,
+  assets,
   focus,
   onChange,
+  onPickFigure,
 }: {
   content: PanelContent;
   format: Format;
+  assets: Asset[];
   focus: FocusTarget | null;
   onChange: (next: PanelContent) => void;
+  onPickFigure: (index: number) => void;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const panel = format.fold.panels.find((item) => item.id === content.panel_id);
@@ -691,6 +921,30 @@ function PanelEditor({
           onChange={(event) => setHeader({ heading: emptyToNull(event.target.value) })}
         />
       </label>
+      <div className="field-row">
+        <div className="field">
+          <span>页眉对齐</span>
+          <AlignPicker
+            value={content.header_align ?? "left"}
+            onChange={(align) => setHeader({ header_align: align })}
+          />
+        </div>
+        <div className="field">
+          <span>页脚对齐</span>
+          <AlignPicker
+            value={content.footer_align ?? "left"}
+            onChange={(align) => setHeader({ footer_align: align })}
+          />
+        </div>
+      </div>
+      <label className="field" data-field="footer">
+        <span>页脚</span>
+        <input
+          value={content.footer ?? ""}
+          placeholder="例如 XR-20 · REV B · 第 1 页"
+          onChange={(event) => setHeader({ footer: emptyToNull(event.target.value) })}
+        />
+      </label>
 
       <div className="blocks">
         {content.blocks.map((block, index) => (
@@ -709,7 +963,12 @@ function PanelEditor({
                 </button>
               </div>
             </div>
-            <BlockFields block={block} onChange={(next) => setBlock(index, next)} />
+            <BlockFields
+              block={block}
+              assets={assets}
+              onPickAsset={() => onPickFigure(index)}
+              onChange={(next) => setBlock(index, next)}
+            />
           </div>
         ))}
       </div>
@@ -725,11 +984,231 @@ function PanelEditor({
   );
 }
 
+function AlignPicker({
+  value,
+  onChange,
+}: {
+  value: Align;
+  onChange: (align: Align) => void;
+}) {
+  return (
+    <div className="segmented align-seg">
+      {(["left", "center", "right"] as const).map((align) => (
+        <button
+          key={align}
+          className={value === align ? "on" : ""}
+          onClick={() => onChange(align)}
+        >
+          {align === "left" ? "左" : align === "center" ? "中" : "右"}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function BackdropEditor({
+  panel,
+  elements,
+  assets,
+  selectedIndex,
+  onSelect,
+  onChange,
+  onAddImage,
+  onAddText,
+}: {
+  panel: Panel | undefined;
+  elements: BackdropElement[];
+  assets: Asset[];
+  selectedIndex: number | null;
+  onSelect: (index: number | null) => void;
+  onChange: (elements: BackdropElement[]) => void;
+  onAddImage: () => void;
+  onAddText: () => void;
+}) {
+  const element =
+    selectedIndex != null ? elements[selectedIndex] : undefined;
+
+  const update = (mutate: (el: BackdropElement) => BackdropElement) => {
+    if (selectedIndex == null) return;
+    const list = elements.slice();
+    const current = list[selectedIndex];
+    if (!current) return;
+    list[selectedIndex] = mutate(current);
+    onChange(list);
+  };
+
+  const numberField = (
+    label: string,
+    field: "x_mm" | "y_mm" | "w_mm" | "h_mm",
+    value: number,
+  ) => (
+    <label className="field">
+      <span>{label}</span>
+      <input
+        type="number"
+        value={Math.round(value * 10) / 10}
+        onChange={(event) => {
+          const next = Number(event.target.value) || 0;
+          update((el) => ({ ...el, [field]: next }) as BackdropElement);
+        }}
+      />
+    </label>
+  );
+
+  return (
+    <div className="editor">
+      <div className="editor-head">
+        <span className="eyebrow">底纹模式 · 母版</span>
+        <h2>{panel ? panelLabel(panelWidthFormat(panel), panel) : "版心底纹"}</h2>
+        <span className="mono">正文已隐藏，只编辑底纹图层</span>
+      </div>
+
+      <div className="backdrop-add">
+        <button className="ghost" onClick={onAddImage}>
+          + 图片
+        </button>
+        <button className="ghost" onClick={onAddText}>
+          + 文字
+        </button>
+      </div>
+
+      {elements.length === 0 ? (
+        <div className="group-empty">
+          当前版面还没有底纹元素。添加图片或文字后，可在画布上直接拖动定位。
+        </div>
+      ) : (
+        <div className="backdrop-list">
+          {elements.map((item, index) => (
+            <button
+              key={index}
+              className={`backdrop-row ${selectedIndex === index ? "active" : ""}`}
+              onClick={() => onSelect(index)}
+            >
+              <span className="backdrop-kind">
+                {item.kind === "image" ? "图片" : "文字"}
+              </span>
+              <span className="backdrop-label">
+                {item.kind === "image"
+                  ? assets.find((asset) => asset.id === item.asset_id)?.name ?? "图片缺失"
+                  : item.text.slice(0, 12) || "空文字"}
+              </span>
+              <span className="backdrop-pos">
+                {Math.round(item.x_mm)} , {Math.round(item.y_mm)}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {element && (
+        <div className="backdrop-fields">
+          <div className="field-row">
+            {numberField("X (mm)", "x_mm", element.x_mm)}
+            {numberField("Y (mm)", "y_mm", element.y_mm)}
+          </div>
+          <div className="field-row">
+            {numberField("宽 (mm)", "w_mm", element.w_mm)}
+            {element.kind === "image" && numberField("高 (mm)", "h_mm", element.h_mm)}
+          </div>
+          {element.kind === "text" ? (
+            <>
+              <label className="field">
+                <span>文字</span>
+                <textarea
+                  rows={3}
+                  value={element.text}
+                  onChange={(event) =>
+                    update((el) =>
+                      el.kind === "text" ? { ...el, text: event.target.value } : el,
+                    )
+                  }
+                />
+              </label>
+              <div className="field-row">
+                <label className="field">
+                  <span>字号 (pt)</span>
+                  <input
+                    type="number"
+                    value={element.size_pt}
+                    onChange={(event) =>
+                      update((el) =>
+                        el.kind === "text"
+                          ? { ...el, size_pt: Number(event.target.value) || 6 }
+                          : el,
+                      )
+                    }
+                  />
+                </label>
+                <label className="field">
+                  <span>颜色</span>
+                  <input
+                    type="color"
+                    value={element.color}
+                    onChange={(event) =>
+                      update((el) =>
+                        el.kind === "text" ? { ...el, color: event.target.value } : el,
+                      )
+                    }
+                  />
+                </label>
+              </div>
+              <div className="field">
+                <span>对齐</span>
+                <AlignPicker
+                  value={element.align ?? "left"}
+                  onChange={(align) =>
+                    update((el) =>
+                      el.kind === "text" ? { ...el, align } : el,
+                    )
+                  }
+                />
+              </div>
+            </>
+          ) : (
+            <div className="field">
+              <span>图片</span>
+              <span className="mono">
+                {assets.find((asset) => asset.id === element.asset_id)?.name ??
+                  "图片缺失"}
+              </span>
+            </div>
+          )}
+          <button
+            className="mini danger"
+            onClick={() => {
+              onChange(elements.filter((_, index) => index !== selectedIndex));
+              onSelect(null);
+            }}
+          >
+            删除该元素
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function panelWidthFormat(panel: Panel): Format {
+  return {
+    kind: "Leaflet",
+    trim_w_mm: panel.w_mm,
+    trim_h_mm: panel.h_mm && panel.h_mm > 0 ? panel.h_mm : panel.w_mm,
+    bleed_mm: 0,
+    paper_gsm: 0,
+    fold: { name: "", panels: [panel], hinges: [] },
+  };
+}
+
+
 function BlockFields({
   block,
+  assets,
+  onPickAsset,
   onChange,
 }: {
   block: Block;
+  assets: Asset[];
+  onPickAsset: () => void;
   onChange: (next: Block) => void;
 }) {
   switch (block.kind) {
@@ -893,9 +1372,30 @@ function BlockFields({
           </button>
         </>
       );
-    case "figure":
+    case "figure": {
+      const asset = block.asset_id
+        ? assets.find((item) => item.id === block.asset_id)
+        : undefined;
       return (
         <>
+          <div className="figure-pick">
+            <span className={`figure-thumb ${asset ? "has-image" : ""}`}>
+              {asset ? <img src={asset.data} alt={asset.name} draggable={false} /> : "无图"}
+            </span>
+            <div className="figure-pick-actions">
+              <button className="ghost" onClick={onPickAsset}>
+                {asset ? "更换图片" : "选择图片"}
+              </button>
+              {asset && (
+                <button
+                  className="mini"
+                  onClick={() => onChange({ ...block, asset_id: null })}
+                >
+                  清除
+                </button>
+              )}
+            </div>
+          </div>
           <div className="row-inline">
             <input
               value={block.label}
@@ -917,6 +1417,7 @@ function BlockFields({
           />
         </>
       );
+    }
     case "legend":
       return (
         <>

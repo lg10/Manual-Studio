@@ -104,6 +104,8 @@ export interface LegendItem {
   label: string;
 }
 
+export type Align = "left" | "center" | "right";
+
 export type CalloutLevel = "info" | "caution" | "warning";
 
 export type Block =
@@ -121,7 +123,13 @@ export type Block =
       headers?: [string, string] | null;
       rows: SpecRow[];
     }
-  | { kind: "figure"; label: string; caption: string; height_mm: number }
+  | {
+      kind: "figure";
+      label: string;
+      caption: string;
+      height_mm: number;
+      asset_id?: string | null;
+    }
   | { kind: "legend"; title?: string | null; items: LegendItem[] }
   | { kind: "spacer"; mm: number };
 
@@ -129,7 +137,43 @@ export interface PanelContent {
   panel_id: number;
   kicker?: string | null;
   heading?: string | null;
+  header_align?: Align;
+  footer?: string | null;
+  footer_align?: Align;
   blocks: Block[];
+}
+
+export interface Asset {
+  id: string;
+  name: string;
+  /** data URL，例如 data:image/png;base64,... */
+  data: string;
+  project_id?: string | null;
+}
+
+export type BackdropElement =
+  | {
+      kind: "image";
+      asset_id: string;
+      x_mm: number;
+      y_mm: number;
+      w_mm: number;
+      h_mm: number;
+    }
+  | {
+      kind: "text";
+      text: string;
+      x_mm: number;
+      y_mm: number;
+      w_mm: number;
+      size_pt: number;
+      color: string;
+      align?: Align;
+    };
+
+export interface PanelBackdrop {
+  panel_id: number;
+  elements: BackdropElement[];
 }
 
 export interface Project {
@@ -137,6 +181,8 @@ export interface Project {
   format: Format;
   theme: Theme;
   panels: PanelContent[];
+  assets?: Asset[];
+  backgrounds?: PanelBackdrop[];
 }
 
 /** 页面上可点击的内容元素位置（mm，相对页面左上角）。 */

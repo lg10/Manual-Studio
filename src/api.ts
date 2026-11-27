@@ -20,7 +20,10 @@ export async function loadSampleProject(): Promise<Project> {
   return (await response.json()) as Project;
 }
 
-export async function renderSheets(project: Project): Promise<RenderResult> {
+export async function renderSheets(
+  project: Project,
+  mode: "digital" | "backdrop" = "digital",
+): Promise<RenderResult> {
   if (!isTauri) {
     return {
       sheets: ["/sample/sheet-outside.png", "/sample/sheet-inside.png"],
@@ -29,6 +32,7 @@ export async function renderSheets(project: Project): Promise<RenderResult> {
   }
   const result = await invoke<{ sheets: string[]; hits: PanelHit[] }>("render_sheets", {
     project,
+    mode,
   });
   // 矢量版面：浏览器按当前缩放栅格化，放大后文字仍清晰。
   return {

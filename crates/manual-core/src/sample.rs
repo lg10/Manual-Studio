@@ -12,6 +12,8 @@ pub fn xr20_leaflet() -> Project {
         },
         format: Format::a4_c_fold(128),
         theme: Theme::default(),
+        assets: Vec::new(),
+        backgrounds: Vec::new(),
         panels: vec![
             front_cover(),
             back_cover(),
@@ -36,6 +38,7 @@ fn front_cover() -> PanelContent {
             label: "FIG. 1".into(),
             caption: "整机外观与主按键".into(),
             height_mm: 62.0,
+            asset_id: None,
         },
         Block::Spacer { mm: 2.0 },
         Block::Callout {
@@ -172,6 +175,7 @@ fn inside_front() -> PanelContent {
             label: "FIG. 2".into(),
             caption: "按键、显示屏与接口".into(),
             height_mm: 56.0,
+            asset_id: None,
         },
         Block::Paragraph {
             text: "若缺少任何部件或发现损坏，请勿使用并联系售后。".into(),
@@ -219,6 +223,7 @@ fn inside_back() -> PanelContent {
             label: "FIG. 3".into(),
             caption: "气嘴连接示意：压下锁扣后顺时针锁紧".into(),
             height_mm: 32.0,
+            asset_id: None,
         },
     ];
     pc

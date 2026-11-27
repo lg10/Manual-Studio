@@ -1,4 +1,4 @@
-use crate::blocks::{Block, CalloutLevel, PanelContent};
+use crate::blocks::{Align, BackdropElement, Block, CalloutLevel, PanelContent};
 use crate::model::{Format, Panel, Project, Side};
 use crate::theme::Theme;
 
@@ -7,6 +7,8 @@ pub enum RenderMode {
     Preview,
     Digital,
     Print,
+    /// 底纹模式：只输出纸张与底纹图层，隐藏正文、折线与标注。
+    Backdrop,
 }
 
 pub(crate) const KICKER_SIZE_PT: f32 = 6.4;
@@ -70,8 +72,11 @@ fn render_page(
         h = mm(f.trim_h_mm),
         fill = color(&t.paper),
     ));
-    if let Some(pc) = p.panels.iter().find(|pc| pc.panel_id == panel.id) {
-        out.push_str(&panel_content(pc, t));
+    backdrop_typst(p, panel.id, 14.0, 15.0, out);
+    if mode != RenderMode::Backdrop {
+        if let Some(pc) = p.panels.iter().find(|pc| pc.panel_id == panel.id) {
+            out.push_str(&panel_content(pc, t, p));
+        }
     }
     out.push_str("\n])\n");
 
@@ -151,8 +156,11 @@ fn render_side(p: &Project, side: Side, mode: RenderMode, out: &mut String) {
             h = mm(panel_h),
             fill = color(&t.paper),
         ));
-        if let Some(pc) = content {
-            out.push_str(&panel_content(pc, t));
+        backdrop_typst(p, panel.id, 12.0, 13.0, out);
+        if mode != RenderMode::Backdrop {
+            if let Some(pc) = content {
+                out.push_str(&panel_content(pc, t, p));
+            }
         }
         out.push_str("\n])\n");
     }
@@ -195,11 +203,12 @@ fn render_side(p: &Project, side: Side, mode: RenderMode, out: &mut String) {
     }
 }
 
-fn panel_content(pc: &PanelContent, t: &Theme) -> String {
+fn panel_content(pc: &PanelContent, t: &Theme, p: &Project) -> String {
     let mut s = String::new();
     if let Some(k) = &pc.kicker {
         s.push_str(&format!(
-            "#text(size: {size}pt, fill: {c}, {k}) <{label}>\n#v(2.2mm)\n",
+            "#align({a})[#text(size: {size}pt, fill: {c}, {k}) <{label}>]\n#v(2.2mm)\n",
+            a = align_kw(pc.header_align),
             size = KICKER_SIZE_PT,
             c = color(&t.muted),
             k = lit(k),
@@ -208,27 +217,110 @@ fn panel_content(pc: &PanelContent, t: &Theme) -> String {
     }
     if let Some(h) = &pc.heading {
         s.push_str(&format!(
-            "#text(size: {size}pt, weight: \"bold\", {h}) <{label}>\n#v(3mm)\n",
+            "#align({a})[#text(size: {size}pt, weight: \"bold\", {h}) <{label}>]\n#v(3mm)\n",
+            a = align_kw(pc.header_align),
             size = HEADING_SIZE_PT,
             h = lit(h),
             label = hit_label(pc.panel_id, "h", 0),
         ));
     }
     for (index, block) in pc.blocks.iter().enumerate() {
-        s.push_str(&block_typst(block, t));
+        s.push_str(&block_typst(block, t, p));
         if !matches!(block, Block::Spacer { .. }) {
             s.push_str(&format!(" <{}>", hit_label(pc.panel_id, "b", index)));
         }
         s.push('\n');
     }
+    if let Some(footer) = pc.footer.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
+        s.push_str(&format!(
+            "#place(bottom + {a}, dy: -0.5mm, text(size: 6.4pt, fill: {c}, {f}))\n",
+            a = align_kw(pc.footer_align),
+            c = color(&t.muted),
+            f = lit(footer),
+        ));
+    }
     s
+}
+
+fn align_kw(align: Align) -> &'static str {
+    match align {
+        Align::Left => "left",
+        Align::Center => "center",
+        Align::Right => "right",
+    }
+}
+
+/// 底纹图层：坐标相对版面左上角，渲染时换算到内容区内边距。
+fn backdrop_typst(p: &Project, panel_id: u8, inset_x: f32, inset_y: f32, out: &mut String) {
+    let Some(backdrop) = p
+        .backgrounds
+        .iter()
+        .find(|backdrop| backdrop.panel_id == panel_id)
+    else {
+        return;
+    };
+    for element in &backdrop.elements {
+        match element {
+            BackdropElement::Image {
+                asset_id,
+                x_mm,
+                y_mm,
+                w_mm,
+                h_mm,
+            } => {
+                let Some(path) = p
+                    .assets
+                    .iter()
+                    .find(|asset| &asset.id == asset_id)
+                    .and_then(|asset| asset.path())
+                else {
+                    continue;
+                };
+                out.push_str(&format!(
+                    "#place(dx: {x}, dy: {y}, image({src}, width: {w}, height: {h}, fit: \"cover\"))\n",
+                    x = mm(*x_mm - inset_x),
+                    y = mm(*y_mm - inset_y),
+                    src = lit(&path),
+                    w = mm(*w_mm),
+                    h = mm(*h_mm),
+                ));
+            }
+            BackdropElement::Text {
+                text,
+                x_mm,
+                y_mm,
+                w_mm,
+                size_pt,
+                color: fill,
+                align,
+            } => {
+                out.push_str(&format!(
+                    "#place(dx: {x}, dy: {y}, block(width: {w}, [#align({a})[#text(size: {size}pt, fill: {c}, {text})]]))\n",
+                    x = mm(*x_mm - inset_x),
+                    y = mm(*y_mm - inset_y),
+                    w = mm(*w_mm),
+                    a = align_kw(*align),
+                    size = size_pt,
+                    c = safe_color(fill),
+                    text = lit(text),
+                ));
+            }
+        }
+    }
+}
+
+fn safe_color(raw: &str) -> String {
+    let valid = raw.len() == 7
+        && raw.starts_with('#')
+        && raw[1..].chars().all(|c| c.is_ascii_hexdigit());
+    color(if valid { raw } else { "#4b4b4b" })
 }
 
 fn hit_label(panel_id: u8, part: &str, index: usize) -> String {
     format!("msb-{panel_id}-{part}{index}")
 }
 
-fn block_typst(block: &Block, t: &Theme) -> String {
+fn block_typst(block: &Block, t: &Theme, p: &Project) -> String {
     match block {
         Block::Paragraph { text } => format!(
             "#block(above: 0mm, below: 2.4mm)[#text(size: 7.9pt, {text})]",
@@ -314,15 +406,39 @@ fn block_typst(block: &Block, t: &Theme) -> String {
             label,
             caption,
             height_mm,
-        } => format!(
-            "#block(width: 100%, height: {h}, fill: {tint}, radius: 1.4mm, stroke: (paint: {rule}, thickness: 0.5pt, dash: \"dashed\"), above: 2.2mm, below: 2mm, align(center + horizon, [#text(size: 7.2pt, weight: \"bold\", fill: {muted}, {label}) \\ #v(1.5mm) #text(size: 6.4pt, fill: {muted}, {caption})]))",
-            h = mm(*height_mm),
-            tint = color(&t.tint),
-            rule = color(&t.rule),
-            muted = color(&t.muted),
-            label = lit(label),
-            caption = lit(caption)
-        ),
+            asset_id,
+        } => {
+            let source = asset_id
+                .as_ref()
+                .and_then(|id| p.assets.iter().find(|asset| &asset.id == id))
+                .and_then(|asset| asset.path());
+            if let Some(path) = source {
+                let caption = if caption.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "#v(0.8mm)\n#text(size: 6.4pt, fill: {muted}, {caption})\n",
+                        muted = color(&t.muted),
+                        caption = lit(caption)
+                    )
+                };
+                return format!(
+                    "#block(width: 100%, above: 2.2mm, below: 2mm)[\n#image({src}, width: 100%, height: {h}, fit: \"cover\")\n{caption}]",
+                    src = lit(&path),
+                    h = mm(*height_mm),
+                    caption = caption
+                );
+            }
+            format!(
+                "#block(width: 100%, height: {h}, fill: {tint}, radius: 1.4mm, stroke: (paint: {rule}, thickness: 0.5pt, dash: \"dashed\"), above: 2.2mm, below: 2mm, align(center + horizon, [#text(size: 7.2pt, weight: \"bold\", fill: {muted}, {label}) \\ #v(1.5mm) #text(size: 6.4pt, fill: {muted}, {caption})]))",
+                h = mm(*height_mm),
+                tint = color(&t.tint),
+                rule = color(&t.rule),
+                muted = color(&t.muted),
+                label = lit(label),
+                caption = lit(caption)
+            )
+        }
         Block::Legend { title, items } => {
             let mut s = String::from("#block(width: 100%, above: 2mm, below: 2.4mm)[\n");
             if let Some(title) = title {

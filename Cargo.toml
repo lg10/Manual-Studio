@@ -17,3 +17,4 @@ typst-render = "0.15.1"
 typst-svg = "0.15.1"
 typst-kit = { version = "0.15.1", features = ["embedded-fonts", "scan-fonts"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
+base64 = "0.22"
