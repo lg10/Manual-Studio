@@ -60,6 +60,7 @@ jobs:
         shell: bash
         env:
           RAW_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          PYTHONIOENCODING: utf-8
         run: |
           PY=$(command -v python3 || command -v python)
           "$PY" - <<'PY'
