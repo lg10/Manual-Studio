@@ -34,6 +34,8 @@ import FormatDialog from "./components/FormatDialog";
 import Home from "./components/Home";
 import Preview3D from "./components/Preview3D";
 import WindowControls from "./components/WindowControls";
+import UpdateCard from "./components/UpdateCard";
+import { useUpdater } from "./updater";
 import logo from "./assets/maulogo.png";
 import {
   applyFormat,
@@ -90,6 +92,7 @@ export default function App() {
   const [exporting, setExporting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const updater = useUpdater(setToast);
   const [formatOpen, setFormatOpen] = useState(false);
   const [entering, setEntering] = useState(false);
   const [loaderLeaving, setLoaderLeaving] = useState(false);
@@ -148,37 +151,6 @@ export default function App() {
     }, 600);
     return () => clearTimeout(timer);
   }, [workspace]);
-
-  useEffect(() => {
-    if (!runningInTauri()) return;
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
-    void (async () => {
-      try {
-        const [{ listen }, { getVersion }] = await Promise.all([
-          import("@tauri-apps/api/event"),
-          import("@tauri-apps/api/app"),
-        ]);
-        const stop = await listen("menu:check-updates", async () => {
-          let version = "0.1.0";
-          try {
-            version = await getVersion();
-          } catch {
-            // 取不到版本号时仍提示占位信息
-          }
-          setToast(`当前已是最新版本 ${version}，自动更新将在后续版本接入。`);
-        });
-        if (disposed) stop();
-        else unlisten = stop;
-      } catch {
-        // 菜单事件不可用时保持静默
-      }
-    })();
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, []);
 
   const renderMode = view === "backdrop" ? "backdrop" : "digital";
 
@@ -524,6 +496,7 @@ export default function App() {
           onChange={setWorkspace}
           onOpen={openProject}
         />
+        <UpdateCard updater={updater} />
         {toastNode}
       </>
     );
@@ -939,6 +912,7 @@ export default function App() {
         />
       )}
 
+      <UpdateCard updater={updater} />
       {toastNode}
     </div>
   );

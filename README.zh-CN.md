@@ -90,7 +90,21 @@ bun run tauri dev
 
 启动后自带示例工作区。点击 **新建说明书** 创建新文档，或从 `public/sample/project.json` 载入内置的 XR-20 单页项目。
 
-> 已在 macOS（Apple silicon）上验证。Windows / Linux 未测试；`bundle.active` 目前关闭，因此暂时不产出安装包，请从源码运行。
+> 已在 macOS 上构建和验证。Linux 暂未打包，请从源码运行。
+
+## 下载与自动更新
+
+安装包发布在 [Releases](https://github.com/lg10/Manual-Studio/releases) 页面，由 GitHub Actions 在推送 `v*` 标签时自动构建：
+
+| 平台 | 安装包 |
+| --- | --- |
+| macOS（Apple 芯片） | `.dmg` / `.app` —— `aarch64-apple-darwin` |
+| macOS（Intel） | `.dmg` / `.app` —— `x86_64-apple-darwin` |
+| Windows（x64） | `.exe`（NSIS）/ `.msi` |
+
+安装包**未做代码签名**：macOS 首次打开请右键 → **打开**；Windows 需要通过 SmartScreen 提示。
+
+**自动更新**已内置。应用启动后不久会自动检查新版本，也可以在菜单 **Manual Studio → 检查更新…** 手动触发。发现新版本后，右下角会出现更新卡片——显示下载进度，下载完成一键重启生效。更新包会用内置公钥做 minisign 校验，只接受维护者私钥签名的版本。
 
 ## 无界面渲染（CLI）
 
@@ -132,8 +146,26 @@ Manual Studio 目前是 **0.1.0（alpha）**。它已经在产出真实说明书
 
 - 工作区、分组、回收站（保留 30 天）、资源库、母版背景、页码与页脚已就绪。
 - 界面目前仅支持中文，英文界面在计划中。
-- 安装包与签名尚未配置。
-- 演示动图以及 Windows / Linux 构建在计划中。
+- macOS（Intel + Apple 芯片）与 Windows 安装包由 CI 在推送标签时构建，更新包带 minisign 签名（尚未做代码签名）。
+- Linux 构建在计划中。
+
+## 发版流程
+
+推送版本标签即可发版：[`.github/workflows/release.yml`](.github/workflows/release.yml) 会构建三个平台，把安装包和 `latest.json`（更新源）上传到 GitHub Release。
+
+维护者一次性配置：
+
+1. 生成更新密钥对：`bunx tauri signer generate --ci -p "" -w ~/.tauri/manualstudio.key`。公钥填入 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`。
+2. 在仓库 Secrets 中添加 `TAURI_SIGNING_PRIVATE_KEY`（私钥文件内容）。上面命令生成的是空密码私钥，无需密码 secret；如果私钥设置了密码，再添加 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 并在 workflow 中传入。
+
+发布新版本：
+
+```bash
+# 修改 src-tauri/tauri.conf.json 中的 "version" 并提交
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+标签与配置版本不一致时，工作流会直接拒绝执行。
 
 ## 参与贡献
 

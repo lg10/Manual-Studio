@@ -285,7 +285,7 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
         .name(Some("Manual Studio"))
         .version(Some(version))
         .copyright(Some("© 2026 SeerRun"))
-        .credits(Some("说明书版式编辑器\n自动更新将在后续版本接入"))
+        .credits(Some("说明书版式编辑器\n折叠预览 · 印刷级 PDF"))
         .icon(icon)
         .build();
 
@@ -333,6 +333,8 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             tauri::async_runtime::spawn_blocking(manual_core::render::warm_up);
             #[cfg(target_os = "macos")]

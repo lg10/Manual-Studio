@@ -90,7 +90,21 @@ bun run tauri dev
 
 The app opens with a sample workspace. Open **新建说明书** to create a manual, or load the bundled XR-20 leaflet project from `public/sample/project.json`.
 
-> Tested on macOS (Apple silicon). Windows and Linux builds are untested; `bundle.active` is disabled, so installers are not produced yet — run from source.
+> Built and tested on macOS. Linux is not packaged yet — run from source there.
+
+## Download & updates
+
+Installers are published on the [Releases](https://github.com/lg10/Manual-Studio/releases) page, built by GitHub Actions on every `v*` tag:
+
+| Platform | Installer |
+| --- | --- |
+| macOS (Apple silicon) | `.dmg` / `.app` — `aarch64-apple-darwin` |
+| macOS (Intel) | `.dmg` / `.app` — `x86_64-apple-darwin` |
+| Windows (x64) | `.exe` (NSIS) / `.msi` |
+
+The builds are **not code-signed**: on macOS, right-click the app → **Open** the first time; on Windows, allow it past SmartScreen.
+
+**Auto-update** is built in. The app checks for a new release shortly after launch, and you can also trigger a check from the menu **Manual Studio → 检查更新…**. When a release is found, a card appears in the corner — download it with progress, then relaunch with one click. Update artifacts are minisign-verified against the public key baked into the app, so only releases signed by the maintainer key are accepted.
 
 ## Headless rendering (CLI)
 
@@ -133,8 +147,26 @@ Manual Studio is at **0.1.0 (alpha)**. It is used to produce real manuals, but e
 
 - Workspace, groups, trash (30-day retention), asset library, master backgrounds, page numbers and footers are in place.
 - The UI is currently Chinese-only; an English UI is on the roadmap.
-- Installers / signing are not set up yet.
-- Animated demo GIF and Windows/Linux builds are planned.
+- macOS (Intel + Apple silicon) and Windows installers are built by CI on tag push, with minisign-signed updater artifacts (not code-signed yet).
+- Linux builds are planned.
+
+## Releasing
+
+Releases are cut by pushing a version tag; [`.github/workflows/release.yml`](.github/workflows/release.yml) builds all three targets and uploads installers plus `latest.json` (the updater feed) to a GitHub Release.
+
+Maintainer setup (one-time):
+
+1. Generate an updater keypair: `bunx tauri signer generate --ci -p "" -w ~/.tauri/manualstudio.key`. The public key goes into `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`.
+2. Add the repository secret `TAURI_SIGNING_PRIVATE_KEY` (content of the private key file). No password secret is needed for the empty-password key above; if you generate the key with a real password, also add `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` and pass it in the workflow.
+
+To ship a version:
+
+```bash
+# bump "version" in src-tauri/tauri.conf.json, commit
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+The workflow refuses to run if the tag does not match the configured version.
 
 ## Contributing
 
