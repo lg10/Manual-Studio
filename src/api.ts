@@ -30,8 +30,9 @@ export async function renderSheets(project: Project): Promise<RenderResult> {
   const result = await invoke<{ sheets: string[]; hits: PanelHit[] }>("render_sheets", {
     project,
   });
+  // 矢量版面：浏览器按当前缩放栅格化，放大后文字仍清晰。
   return {
-    sheets: result.sheets.map((png) => `data:image/png;base64,${png}`),
+    sheets: result.sheets.map((svg) => `data:image/svg+xml;base64,${svg}`),
     hits: result.hits,
   };
 }

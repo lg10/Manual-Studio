@@ -17,7 +17,6 @@ struct RenderedSheets {
 fn render_pages(project: &Project) -> Result<RenderedSheets, String> {
     let document = render::compile(project, RenderMode::Digital)?;
     let book = project.format.fold.kind.is_book();
-    let pixel_per_pt = if book { 1.25 } else { 2.0 };
     let count = if book {
         render::page_count(&document)
     } else {
@@ -26,7 +25,7 @@ fn render_pages(project: &Project) -> Result<RenderedSheets, String> {
     let engine = base64::engine::general_purpose::STANDARD;
     let mut pages = Vec::with_capacity(count);
     for index in 0..count {
-        pages.push(engine.encode(render::png_bytes(&document, index, pixel_per_pt, false)?));
+        pages.push(engine.encode(render::svg_bytes(&document, index, false)?));
     }
     let hits = render::panel_hits(project, &document);
     Ok(RenderedSheets { sheets: pages, hits })
@@ -106,7 +105,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn render_sheets_returns_png_base64() {
+    fn render_sheets_returns_svg_base64() {
         let json = load_sample().unwrap();
         let project: Project = serde_json::from_str(&json).unwrap();
         let rendered = render_pages(&project).unwrap();
@@ -115,8 +114,10 @@ mod tests {
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(payload)
                 .unwrap();
-            assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
-            assert!(bytes.len() > 10_000);
+            let svg = String::from_utf8(bytes).unwrap();
+            assert!(svg.contains("<svg"), "样张应为矢量图");
+            assert!(svg.contains("width="), "矢量图应带页面尺寸");
+            assert!(svg.len() > 2_000);
         }
         assert!(!rendered.hits.is_empty(), "样张应产出可点击元素位置");
         for hit in &rendered.hits {
@@ -157,7 +158,8 @@ mod tests {
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(&pages[0])
             .unwrap();
-        assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+        let svg = String::from_utf8(bytes).unwrap();
+        assert!(svg.contains("<svg"), "书册页面应为矢量图");
 
         let dir = std::env::temp_dir().join(format!("manual-book-test-{}", std::process::id()));
         let pdf = export_pdf_to(&project, "digital", &dir).unwrap();

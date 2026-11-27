@@ -91,6 +91,19 @@ pub fn png_bytes(
     Ok(bytes)
 }
 
+/// 矢量版面：由浏览器按当前缩放栅格化，放大后文字仍然清晰。
+pub fn svg_bytes(document: &PagedDocument, page: usize, pretty: bool) -> Result<Vec<u8>, String> {
+    let page = document
+        .pages()
+        .get(page)
+        .ok_or_else(|| format!("第 {page} 页不存在"))?;
+    let options = typst_svg::SvgOptions {
+        render_bleed: false,
+        pretty,
+    };
+    Ok(typst_svg::svg(page, &options).into_bytes())
+}
+
 pub fn page_count(document: &PagedDocument) -> usize {
     document.pages().len()
 }
