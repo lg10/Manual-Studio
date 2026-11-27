@@ -1,0 +1,254 @@
+use base64::Engine;
+use manual_core::model::Project;
+use manual_core::render::{self, RenderMode};
+
+#[tauri::command]
+fn load_sample() -> Result<String, String> {
+    serde_json::to_string(&manual_core::sample::xr20_leaflet()).map_err(|error| error.to_string())
+}
+
+/// 单张版式输出外面/里面两张样张；书册按页输出缩略图。
+fn render_pages(project: &Project) -> Result<Vec<String>, String> {
+    let document = render::compile(project, RenderMode::Digital)?;
+    let book = project.format.fold.kind.is_book();
+    let pixel_per_pt = if book { 1.25 } else { 2.0 };
+    let count = if book {
+        render::page_count(&document)
+    } else {
+        2.min(render::page_count(&document))
+    };
+    let engine = base64::engine::general_purpose::STANDARD;
+    let mut pages = Vec::with_capacity(count);
+    for index in 0..count {
+        pages.push(engine.encode(render::png_bytes(&document, index, pixel_per_pt, false)?));
+    }
+    Ok(pages)
+}
+
+#[tauri::command]
+async fn render_sheets(project: Project) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || render_pages(&project))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+fn export_pdf_to(
+    project: &Project,
+    mode: &str,
+    dir: &std::path::Path,
+) -> Result<std::path::PathBuf, String> {
+    let render_mode = if mode == "print" {
+        RenderMode::Print
+    } else {
+        RenderMode::Digital
+    };
+    let document = render::compile(project, render_mode)?;
+    let bytes = render::pdf_bytes(&document)?;
+
+    std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+    let name = if mode == "print" {
+        "manual-print.pdf"
+    } else {
+        "manual-digital.pdf"
+    };
+    let path = dir.join(name);
+    std::fs::write(&path, bytes).map_err(|error| error.to_string())?;
+    Ok(path)
+}
+
+#[tauri::command]
+async fn export_pdf(project: Project, mode: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = dirs::desktop_dir()
+            .unwrap_or_else(std::env::temp_dir)
+            .join("ManualStudio");
+        Ok(export_pdf_to(&project, &mode, &dir)?.display().to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn workspace_path() -> Option<std::path::PathBuf> {
+    dirs::data_dir().map(|dir| dir.join("ManualStudio").join("workspace.json"))
+}
+
+#[tauri::command]
+fn load_workspace() -> Result<Option<String>, String> {
+    let Some(path) = workspace_path() else {
+        return Ok(None);
+    };
+    if !path.exists() {
+        return Ok(None);
+    }
+    std::fs::read_to_string(path).map(Some).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn save_workspace(data: String) -> Result<(), String> {
+    let Some(path) = workspace_path() else {
+        return Err("无法定位应用数据目录".into());
+    };
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    std::fs::write(path, data).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn render_sheets_returns_png_base64() {
+        let json = load_sample().unwrap();
+        let project: Project = serde_json::from_str(&json).unwrap();
+        let sheets = render_pages(&project).unwrap();
+        assert_eq!(sheets.len(), 2);
+        for payload in sheets {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(payload)
+                .unwrap();
+            assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+            assert!(bytes.len() > 10_000);
+        }
+    }
+
+    #[test]
+    fn book_project_renders_every_page() {
+        let mut project = manual_core::sample::xr20_leaflet();
+        let format = manual_core::model::Format::book(
+            148.0,
+            210.0,
+            3.0,
+            128,
+            8,
+            manual_core::model::BindingKind::SaddleStitch,
+            "saddle",
+        );
+        project.panels = format
+            .fold
+            .panels
+            .iter()
+            .enumerate()
+            .map(|(index, panel)| manual_core::blocks::PanelContent {
+                panel_id: panel.id,
+                kicker: None,
+                heading: Some(format!("第 {} 页", index + 1)),
+                blocks: Vec::new(),
+            })
+            .collect();
+        project.format = format;
+
+        let pages = render_pages(&project).unwrap();
+        assert_eq!(pages.len(), 8);
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(&pages[0])
+            .unwrap();
+        assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+
+        let dir = std::env::temp_dir().join(format!("manual-book-test-{}", std::process::id()));
+        let pdf = export_pdf_to(&project, "digital", &dir).unwrap();
+        let bytes = std::fs::read(pdf).unwrap();
+        assert_eq!(&bytes[..5], b"%PDF-");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn cross_fold_renders_both_sides() {
+        let mut project = manual_core::sample::xr20_leaflet();
+        let format = manual_core::model::Format::sheet(
+            manual_core::model::FoldKind::CrossFold,
+            420.0,
+            297.0,
+            3.0,
+            128,
+            2,
+            "cross",
+        );
+        project.panels = format
+            .fold
+            .panels
+            .iter()
+            .enumerate()
+            .map(|(index, panel)| manual_core::blocks::PanelContent {
+                panel_id: panel.id,
+                kicker: None,
+                heading: Some(format!("区块 {}", index + 1)),
+                blocks: Vec::new(),
+            })
+            .collect();
+        project.format = format;
+
+        let document = render::compile(&project, RenderMode::Preview).unwrap();
+        assert_eq!(document.pages().len(), 2);
+        for index in 0..2 {
+            let png = render::png_bytes(&document, index, 1.5, false).unwrap();
+            assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        }
+    }
+
+    #[test]
+    fn export_writes_both_pdf_variants() {
+        let project = manual_core::sample::xr20_leaflet();
+        let dir = std::env::temp_dir().join(format!("manual-studio-test-{}", std::process::id()));
+        let digital = export_pdf_to(&project, "digital", &dir).unwrap();
+        let print = export_pdf_to(&project, "print", &dir).unwrap();
+        for path in [&digital, &print] {
+            let bytes = std::fs::read(path).unwrap();
+            assert_eq!(&bytes[..5], b"%PDF-");
+        }
+        assert_eq!(digital.file_name().unwrap(), "manual-digital.pdf");
+        assert_eq!(print.file_name().unwrap(), "manual-print.pdf");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn accordion_project_renders_and_exports() {
+        let mut project = manual_core::sample::xr20_leaflet();
+        let format = manual_core::model::Format::accordion(297.0, 210.0, 3.0, 128, 5);
+        project.panels = format
+            .fold
+            .panels
+            .iter()
+            .enumerate()
+            .map(|(index, panel)| manual_core::blocks::PanelContent {
+                panel_id: panel.id,
+                kicker: None,
+                heading: Some(format!("画板 {}", index + 1)),
+                blocks: Vec::new(),
+            })
+            .collect();
+        project.format = format;
+
+        let document = render::compile(&project, RenderMode::Digital).unwrap();
+        assert_eq!(document.pages().len(), 2);
+        for index in 0..2 {
+            let png = render::png_bytes(&document, index, 2.0, false).unwrap();
+            assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        }
+
+        let dir = std::env::temp_dir().join(format!("manual-acc-test-{}", std::process::id()));
+        let pdf = export_pdf_to(&project, "digital", &dir).unwrap();
+        let bytes = std::fs::read(pdf).unwrap();
+        assert_eq!(&bytes[..5], b"%PDF-");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .setup(|_app| {
+            tauri::async_runtime::spawn_blocking(manual_core::render::warm_up);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            load_sample,
+            render_sheets,
+            export_pdf,
+            load_workspace,
+            save_workspace
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

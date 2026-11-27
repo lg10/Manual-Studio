@@ -1,0 +1,9 @@
+[package]
+name = "manual-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+manual-core = { path = "../manual-core" }
+serde_json = { workspace = true }

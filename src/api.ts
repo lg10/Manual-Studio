@@ -1,0 +1,56 @@
+import type { Project } from "./types";
+
+const isTauri = "__TAURI_INTERNALS__" in window;
+
+async function invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  const module = await import("@tauri-apps/api/core");
+  return module.invoke<T>(command, args);
+}
+
+export function runningInTauri(): boolean {
+  return isTauri;
+}
+
+export async function loadSampleProject(): Promise<Project> {
+  if (isTauri) {
+    const raw = await invoke<string>("load_sample");
+    return JSON.parse(raw) as Project;
+  }
+  const response = await fetch("/sample/project.json");
+  return (await response.json()) as Project;
+}
+
+export async function renderSheets(project: Project): Promise<string[]> {
+  if (!isTauri) {
+    return ["/sample/sheet-outside.png", "/sample/sheet-inside.png"];
+  }
+  const pages = await invoke<string[]>("render_sheets", { project });
+  return pages.map((png) => `data:image/png;base64,${png}`);
+}
+
+const WORKSPACE_KEY = "manual-studio.workspace";
+
+export async function loadWorkspaceText(): Promise<string | null> {
+  if (!isTauri) {
+    return localStorage.getItem(WORKSPACE_KEY);
+  }
+  return invoke<string | null>("load_workspace");
+}
+
+export async function saveWorkspaceText(text: string): Promise<void> {
+  if (!isTauri) {
+    localStorage.setItem(WORKSPACE_KEY, text);
+    return;
+  }
+  await invoke<void>("save_workspace", { data: text });
+}
+
+export async function exportPdf(
+  project: Project,
+  mode: "digital" | "print",
+): Promise<string> {
+  if (!isTauri) {
+    throw new Error("浏览器模式下无法导出 PDF，请在桌面应用中使用。");
+  }
+  return invoke<string>("export_pdf", { project, mode });
+}
