@@ -143,7 +143,7 @@ The canvas is SVG produced by Typst, which is why zooming stays crisp and clicki
 
 ## Status
 
-Manual Studio is at **0.1.2 (alpha)**. It is used to produce real manuals, but expect rough edges.
+Manual Studio is at **0.1.3 (alpha)**. It is used to produce real manuals, but expect rough edges.
 
 - Workspace, groups, trash (30-day retention), asset library, master backgrounds, page numbers and footers are in place.
 - The UI is currently Chinese-only; an English UI is on the roadmap.

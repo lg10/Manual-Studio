@@ -7,7 +7,7 @@ pub enum RenderMode {
     Preview,
     Digital,
     Print,
-    /// 底纹模式：只输出纸张与底纹图层，隐藏正文、折线与标注。
+    /// 底纹模式：只输出纸张，隐藏正文、折线与标注；底纹元素由画布覆盖层绘制。
     Backdrop,
 }
 
@@ -66,13 +66,21 @@ fn render_page(
         h = mm(f.trim_h_mm + 2.0 * f.bleed_mm),
         fill = color(&t.paper)
     ));
+    // 底纹是整张纸一层，先画再叠正文；只在纸面范围内裁剪，坐标以纸面左上角为原点。
+    if mode != RenderMode::Backdrop {
+        out.push_str(&format!(
+            "#place(dx: 0mm, dy: 0mm, block(width: {w}, height: {h}, clip: true)[\n",
+            w = mm(f.trim_w_mm),
+            h = mm(f.trim_h_mm),
+        ));
+        backdrop_typst(p, index as u32, out);
+        out.push_str("\n])\n");
+    }
     out.push_str(&format!(
-        "#place(dx: 0mm, dy: 0mm, block(width: {w}, height: {h}, fill: {fill}, inset: (x: 14mm, y: 15mm), stroke: {stroke})[\n",
+        "#place(dx: 0mm, dy: 0mm, block(width: {w}, height: {h}, inset: (x: 14mm, y: 15mm), stroke: {stroke}, clip: true)[\n",
         w = mm(f.trim_w_mm),
         h = mm(f.trim_h_mm),
-        fill = color(&t.paper),
     ));
-    backdrop_typst(p, panel.id, 14.0, 15.0, out);
     if mode != RenderMode::Backdrop {
         if let Some(pc) = p.panels.iter().find(|pc| pc.panel_id == panel.id) {
             out.push_str(&panel_content(pc, t, p));
@@ -133,6 +141,17 @@ fn render_side(p: &Project, side: Side, mode: RenderMode, out: &mut String) {
         fill = color(&t.paper)
     ));
 
+    // 整张纸一层底纹，压在正文下方，只在纸面边缘裁剪。
+    if mode != RenderMode::Backdrop {
+        out.push_str(&format!(
+            "#place(dx: 0mm, dy: 0mm, block(width: {w}, height: {h}, clip: true)[\n",
+            w = mm(f.trim_w_mm),
+            h = mm(f.trim_h_mm),
+        ));
+        backdrop_typst(p, sheet_key(side), out);
+        out.push_str("\n])\n");
+    }
+
     for panel in f.panels_on(side) {
         let content = p.panels.iter().find(|pc| pc.panel_id == panel.id);
         let stroke = if mode == RenderMode::Preview {
@@ -149,14 +168,12 @@ fn render_side(p: &Project, side: Side, mode: RenderMode, out: &mut String) {
             f.trim_h_mm
         };
         out.push_str(&format!(
-            "#place(dx: {x}, dy: {y}, block(width: {w}, height: {h}, fill: {fill}, inset: (x: 12mm, y: 13mm), stroke: {stroke})[\n",
+            "#place(dx: {x}, dy: {y}, block(width: {w}, height: {h}, inset: (x: 12mm, y: 13mm), stroke: {stroke}, clip: true)[\n",
             x = mm(panel.x_mm),
             y = mm(panel.y_mm),
             w = mm(panel.w_mm),
             h = mm(panel_h),
-            fill = color(&t.paper),
         ));
-        backdrop_typst(p, panel.id, 12.0, 13.0, out);
         if mode != RenderMode::Backdrop {
             if let Some(pc) = content {
                 out.push_str(&panel_content(pc, t, p));
@@ -250,12 +267,20 @@ fn align_kw(align: Align) -> &'static str {
     }
 }
 
-/// 底纹图层：坐标相对版面左上角，渲染时换算到内容区内边距。
-fn backdrop_typst(p: &Project, panel_id: u8, inset_x: f32, inset_y: f32, out: &mut String) {
+/// 折页的纸面编号：0 外面、1 里面；书册直接用页序号。
+fn sheet_key(side: Side) -> u32 {
+    match side {
+        Side::Outside => 0,
+        Side::Inside => 1,
+    }
+}
+
+/// 整张纸的底纹图层：坐标以纸面左上角为原点，越界部分由外层裁剪块处理。
+fn backdrop_typst(p: &Project, sheet: u32, out: &mut String) {
     let Some(backdrop) = p
         .backgrounds
         .iter()
-        .find(|backdrop| backdrop.panel_id == panel_id)
+        .find(|backdrop| backdrop.sheet == sheet)
     else {
         return;
     };
@@ -267,6 +292,8 @@ fn backdrop_typst(p: &Project, panel_id: u8, inset_x: f32, inset_y: f32, out: &m
                 y_mm,
                 w_mm,
                 h_mm,
+                opacity,
+                rotate_deg,
             } => {
                 let Some(path) = p
                     .assets
@@ -276,14 +303,33 @@ fn backdrop_typst(p: &Project, panel_id: u8, inset_x: f32, inset_y: f32, out: &m
                 else {
                     continue;
                 };
-                out.push_str(&format!(
-                    "#place(dx: {x}, dy: {y}, image({src}, width: {w}, height: {h}, fit: \"cover\"))\n",
-                    x = mm(*x_mm - inset_x),
-                    y = mm(*y_mm - inset_y),
+                let x = mm(*x_mm);
+                let y = mm(*y_mm);
+                let image = format!(
+                    "image({src}, width: {w}, height: {h}, fit: \"cover\")",
                     src = lit(&path),
                     w = mm(*w_mm),
                     h = mm(*h_mm),
+                );
+                out.push_str(&format!(
+                    "#place(dx: {x}, dy: {y}, {image})\n",
+                    image = with_rotation(*rotate_deg, image),
                 ));
+                // Typst 的图片没有透明度参数，用纸色的半透明蒙版把图片向纸面混合；
+                // 底纹本来就压在纸面上，等效于对图片做 alpha 合成。
+                let opacity = opacity.clamp(0.0, 1.0);
+                if opacity < 1.0 {
+                    let veil = format!(
+                        "rect(width: {w}, height: {h}, fill: {veil})",
+                        w = mm(*w_mm),
+                        h = mm(*h_mm),
+                        veil = rgba(&p.theme.paper, 1.0 - opacity),
+                    );
+                    out.push_str(&format!(
+                        "#place(dx: {x}, dy: {y}, {veil})\n",
+                        veil = with_rotation(*rotate_deg, veil),
+                    ));
+                }
             }
             BackdropElement::Text {
                 text,
@@ -293,27 +339,51 @@ fn backdrop_typst(p: &Project, panel_id: u8, inset_x: f32, inset_y: f32, out: &m
                 size_pt,
                 color: fill,
                 align,
+                opacity,
+                weight,
+                line_height,
+                rotate_deg,
             } => {
-                out.push_str(&format!(
-                    "#place(dx: {x}, dy: {y}, block(width: {w}, [#align({a})[#text(size: {size}pt, fill: {c}, {text})]]))\n",
-                    x = mm(*x_mm - inset_x),
-                    y = mm(*y_mm - inset_y),
+                // Typst 的 leading 是行间空隙，换算成 CSS 那种行高倍数。
+                let leading = ((*line_height).max(0.8) - 1.0) * size_pt;
+                let body = format!(
+                    "block(width: {w}, [#set par(leading: {lead}pt)\n#align({a})[#text(size: {size}pt, weight: {weight}, fill: {c}, {text})]])",
                     w = mm(*w_mm),
+                    lead = format!("{leading:.2}"),
                     a = align_kw(*align),
                     size = size_pt,
-                    c = safe_color(fill),
+                    weight = weight,
+                    c = rgba(fill, *opacity),
                     text = lit(text),
+                );
+                out.push_str(&format!(
+                    "#place(dx: {x}, dy: {y}, {body})\n",
+                    x = mm(*x_mm),
+                    y = mm(*y_mm),
+                    body = with_rotation(*rotate_deg, body),
                 ));
             }
         }
     }
 }
 
-fn safe_color(raw: &str) -> String {
+/// 底纹元素绕自身中心旋转；0° 时不额外包一层，保持既有输出的可读性。
+fn with_rotation(deg: f32, content: String) -> String {
+    if deg.abs() < 0.01 {
+        content
+    } else {
+        format!("rotate({deg:.1}deg, origin: center, {content})")
+    }
+}
+
+/// 生成带透明度的颜色；非法色值回退到深灰，避免 Typst 编译失败。
+fn rgba(raw: &str, opacity: f32) -> String {
     let valid = raw.len() == 7
         && raw.starts_with('#')
         && raw[1..].chars().all(|c| c.is_ascii_hexdigit());
-    color(if valid { raw } else { "#4b4b4b" })
+    let base = if valid { &raw[1..] } else { "4b4b4b" };
+    let alpha = (opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("rgb(\"#{base}{alpha:02x}\")")
 }
 
 fn hit_label(panel_id: u8, part: &str, index: usize) -> String {

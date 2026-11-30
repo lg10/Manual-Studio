@@ -27,11 +27,13 @@ import {
   formatPages,
   isBook,
   panelsOn,
+  sheetOf,
 } from "./types";
 import FlatView, { type ElementSelection } from "./components/FlatView";
 import AssetLibrary from "./components/AssetLibrary";
 import FormatDialog from "./components/FormatDialog";
 import Home from "./components/Home";
+import LogoLoader from "./components/LogoLoader";
 import Preview3D from "./components/Preview3D";
 import WindowControls from "./components/WindowControls";
 import UpdateCard from "./components/UpdateCard";
@@ -89,6 +91,11 @@ export default function App() {
   const [backdropSelection, setBackdropSelection] = useState<ElementSelection | null>(null);
   const renderedMode = useRef<"digital" | "backdrop" | null>(null);
   const [rendering, setRendering] = useState(false);
+  // 切换 编辑/底纹/预览 时用 logo 动画盖住旧样张，等新样张就绪再淡出。
+  const [viewLoading, setViewLoading] = useState(false);
+  const [viewLeaving, setViewLeaving] = useState(false);
+  // 遮罩真正上屏的时刻：3D 视图挂载本身要几百毫秒，按点击时间计时会让动画一闪而过。
+  const overlayAt = useRef(0);
   const [exporting, setExporting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -180,6 +187,42 @@ export default function App() {
   }, [project, dirty, renderMode]);
 
   useEffect(() => {
+    if (viewLoading) overlayAt.current = performance.now();
+  }, [viewLoading]);
+
+  useEffect(() => {
+    if (!viewLoading) return;
+    let timer = 0;
+    const tick = () => {
+      const elapsed = performance.now() - overlayAt.current;
+      const ready =
+        !runningInTauri() || (!rendering && renderedMode.current === renderMode);
+      if (ready && elapsed >= 520) {
+        setViewLeaving(true);
+        return;
+      }
+      // 排版迟迟不返回时也要放行，避免遮罩挡住整个工作台。
+      if (elapsed > 12000) {
+        setViewLeaving(true);
+        return;
+      }
+      timer = window.setTimeout(tick, 80);
+    };
+    timer = window.setTimeout(tick, 80);
+    return () => window.clearTimeout(timer);
+  }, [viewLoading, view, rendering, renderMode, project]);
+
+  // 遮罩先淡出再卸载，不把新样张“啪”地一下怼到眼前。
+  useEffect(() => {
+    if (!viewLeaving) return;
+    const timer = window.setTimeout(() => {
+      setViewLoading(false);
+      setViewLeaving(false);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [viewLeaving]);
+
+  useEffect(() => {
     if (!entering) return;
     const timer = setInterval(
       () => setLoaderStep((step) => (step + 1) % LOADER_STEPS.length),
@@ -211,6 +254,13 @@ export default function App() {
     () => project?.panels.find((panel) => panel.panel_id === selected) ?? null,
     [project, selected],
   );
+
+  /** 底纹按整张纸编辑：折页 0/1 两面，书册按阅读页序。 */
+  const activeSheet = useMemo(() => {
+    if (!project) return 0;
+    const panel = project.format.fold.panels.find((item) => item.id === selected);
+    return panel ? sheetOf(project.format, panel) : 0;
+  }, [project, selected]);
 
   /** 工程内只保留被引用的资源副本，渲染与导出自带图片数据。 */
   const syncAssets = (next: Project): Project => {
@@ -248,34 +298,29 @@ export default function App() {
     });
   };
 
-  const backdropElements = (panelId: number): BackdropElement[] =>
-    project?.backgrounds?.find((item) => item.panel_id === panelId)?.elements ?? [];
+  const backdropElements = (sheet: number): BackdropElement[] =>
+    project?.backgrounds?.find((item) => item.sheet === sheet)?.elements ?? [];
 
-  const setBackdropElements = (panelId: number, elements: BackdropElement[]) => {
+  const setBackdropElements = (sheet: number, elements: BackdropElement[]) => {
     if (!project) return;
-    const rest = (project.backgrounds ?? []).filter((item) => item.panel_id !== panelId);
+    const rest = (project.backgrounds ?? []).filter((item) => item.sheet !== sheet);
     updateProject({
       ...project,
       backgrounds: elements.length > 0
-        ? [...rest, { panel_id: panelId, elements }]
+        ? [...rest, { sheet, elements }]
         : rest,
     });
   };
 
-  const selectedPanelSize = () => {
-    const panel = project?.format.fold.panels.find((item) => item.id === selected);
-    return {
-      w: panel?.w_mm ?? project?.format.trim_w_mm ?? 100,
-      h: panel && panel.h_mm && panel.h_mm > 0
-        ? panel.h_mm
-        : project?.format.trim_h_mm ?? 100,
-    };
-  };
+  const sheetSize = () => ({
+    w: project?.format.trim_w_mm ?? 100,
+    h: project?.format.trim_h_mm ?? 100,
+  });
 
   const addBackdropImage = (asset: Asset) => {
     if (!project) return;
-    const { w, h } = selectedPanelSize();
-    const elements = backdropElements(selected);
+    const { w, h } = sheetSize();
+    const elements = backdropElements(activeSheet);
     const next = [
       ...elements,
       {
@@ -287,15 +332,15 @@ export default function App() {
         h_mm: Math.round(h * 0.35),
       },
     ];
-    setBackdropElements(selected, next);
-    setBackdropSelection({ panelId: selected, index: next.length - 1 });
+    setBackdropElements(activeSheet, next);
+    setBackdropSelection({ sheet: activeSheet, index: next.length - 1 });
     setToast(`已添加底纹图片：${asset.name}`);
   };
 
   const addBackdropText = () => {
     if (!project) return;
-    const { w, h } = selectedPanelSize();
-    const elements = backdropElements(selected);
+    const { w, h } = sheetSize();
+    const elements = backdropElements(activeSheet);
     const next = [
       ...elements,
       {
@@ -309,8 +354,8 @@ export default function App() {
         align: "left" as Align,
       },
     ];
-    setBackdropElements(selected, next);
-    setBackdropSelection({ panelId: selected, index: next.length - 1 });
+    setBackdropElements(activeSheet, next);
+    setBackdropSelection({ sheet: activeSheet, index: next.length - 1 });
   };
 
   const pickAsset = (asset: Asset) => {
@@ -345,6 +390,8 @@ export default function App() {
     setZoom(1);
     setFocus(null);
     setBackdropSelection(null);
+    setViewLoading(false);
+    setViewLeaving(false);
     renderedMode.current = null;
     if (runningInTauri()) {
       setTextures(null);
@@ -361,12 +408,22 @@ export default function App() {
     setEntering(false);
     setLoaderLeaving(false);
     setZoom(1);
+    setViewLoading(false);
+    setViewLeaving(false);
     setHits([]);
     setFocus(null);
     setBackdropSelection(null);
     setLibrary(null);
     renderedMode.current = null;
     if (runningInTauri()) setTextures(null);
+  };
+
+  const switchView = (next: ViewMode) => {
+    if (next === view) return;
+    if (next === "backdrop") setBackdropSelection(null);
+    setView(next);
+    setViewLeaving(false);
+    setViewLoading(true);
   };
 
   const applyZoom = (next: number) => {
@@ -689,22 +746,19 @@ export default function App() {
             <div className="segmented">
               <button
                 className={view === "edit" ? "on" : ""}
-                onClick={() => setView("edit")}
+                onClick={() => switchView("edit")}
               >
                 编辑
               </button>
               <button
                 className={view === "backdrop" ? "on" : ""}
-                onClick={() => {
-                  setView("backdrop");
-                  setBackdropSelection(null);
-                }}
+                onClick={() => switchView("backdrop")}
               >
                 底纹
               </button>
               <button
                 className={view === "preview" ? "on" : ""}
-                onClick={() => setView("preview")}
+                onClick={() => switchView("preview")}
               >
                 预览
               </button>
@@ -761,7 +815,7 @@ export default function App() {
                   ? "书册按页显示；点击页面编辑内容"
                   : "上面外面、下面里面；点击画板编辑内容"
                 : view === "backdrop"
-                  ? "底纹模式：正文已隐藏，拖动图片或文字调整位置"
+                  ? "底纹模式：整张纸一层，可跨折线拖动图片或文字"
                   : kind === "CrossFold" || kind === "Single"
                     ? "拖动旋转查看 · 双击复位 · ⌘/Ctrl+滚轮缩放"
                     : "拖动旋转 360° · 滑杆控制开合 · ⌘/Ctrl+滚轮缩放"}
@@ -779,6 +833,26 @@ export default function App() {
             )}
           </div>
 
+          {viewLoading && (
+            <div
+              className={`stage-switching${viewLeaving ? " is-leaving" : ""}`}
+              role="status"
+              aria-live="polite"
+            >
+              <LogoLoader size={46} />
+              <div className="stage-switching-copy">
+                <strong>正在切换视图…</strong>
+                <span>
+                  {view === "backdrop"
+                    ? "正在准备底纹样张"
+                    : view === "preview"
+                      ? "正在准备 3D 样张"
+                      : "正在准备编辑样张"}
+                </span>
+              </div>
+            </div>
+          )}
+
           {view === "preview" ? (
             <Preview3D
               project={project}
@@ -790,7 +864,9 @@ export default function App() {
           ) : (
             <FlatView
               project={project}
-              textures={textures}
+              // 浏览器模拟模式拿不到“空白纸 + 折线”的底纹样张，直接显示白纸，
+              // 避免把带正文的数字样张当成底纹底图，和桌面端不一致。
+              textures={view === "backdrop" && !runningInTauri() ? null : textures}
               hits={hits}
               selected={selected}
               marks={marks}
@@ -820,42 +896,45 @@ export default function App() {
             </button>
           </div>
           <div className="inspector-body">
-          {content &&
-            (view === "backdrop" ? (
-              <BackdropEditor
-                key={`bd-${content.panel_id}`}
-                panel={format.fold.panels.find((item) => item.id === content.panel_id)}
-                elements={backdropElements(content.panel_id)}
-                assets={project.assets ?? []}
-                selectedIndex={
-                  backdropSelection?.panelId === content.panel_id
-                    ? backdropSelection.index
-                    : null
-                }
-                onSelect={(index) =>
-                  setBackdropSelection(
-                    index == null
-                      ? null
-                      : { panelId: content.panel_id, index },
-                  )
-                }
-                onChange={(elements) => setBackdropElements(content.panel_id, elements)}
-                onAddImage={() => setLibrary({ mode: "backdrop" })}
-                onAddText={addBackdropText}
-              />
-            ) : (
-              <PanelEditor
-                key={content.panel_id}
-                content={content}
-                format={format}
-                assets={project.assets ?? []}
-                focus={
-                  focus && focus.panelId === content.panel_id ? focus : null
-                }
-                onChange={(next) => updatePanel(content.panel_id, next)}
-                onPickFigure={(index) => setLibrary({ mode: "figure", index })}
-              />
-            ))}
+          {view === "backdrop" && project ? (
+            <BackdropEditor
+              key={`bd-${activeSheet}`}
+              title={
+                book
+                  ? `第 ${activeSheet + 1} 页 · 整页底纹`
+                  : activeSheet === 0
+                    ? "外面 · 整张纸底纹"
+                    : "里面 · 整张纸底纹"
+              }
+              elements={backdropElements(activeSheet)}
+              assets={project.assets ?? []}
+              selectedIndex={
+                backdropSelection?.sheet === activeSheet
+                  ? backdropSelection.index
+                  : null
+              }
+              onSelect={(index) =>
+                setBackdropSelection(
+                  index == null ? null : { sheet: activeSheet, index },
+                )
+              }
+              onChange={(elements) => setBackdropElements(activeSheet, elements)}
+              onAddImage={() => setLibrary({ mode: "backdrop" })}
+              onAddText={addBackdropText}
+            />
+          ) : content ? (
+            <PanelEditor
+              key={content.panel_id}
+              content={content}
+              format={format}
+              assets={project.assets ?? []}
+              focus={
+                focus && focus.panelId === content.panel_id ? focus : null
+              }
+              onChange={(next) => updatePanel(content.panel_id, next)}
+              onPickFigure={(index) => setLibrary({ mode: "figure", index })}
+            />
+          ) : null}
           </div>
         </aside>
       </main>
@@ -1099,7 +1178,7 @@ function AlignPicker({
 }
 
 function BackdropEditor({
-  panel,
+  title,
   elements,
   assets,
   selectedIndex,
@@ -1108,7 +1187,7 @@ function BackdropEditor({
   onAddImage,
   onAddText,
 }: {
-  panel: Panel | undefined;
+  title: string;
   elements: BackdropElement[];
   assets: Asset[];
   selectedIndex: number | null;
@@ -1151,8 +1230,8 @@ function BackdropEditor({
     <div className="editor">
       <div className="editor-head">
         <span className="eyebrow">底纹模式 · 母版</span>
-        <h2>{panel ? panelLabel(panelWidthFormat(panel), panel) : "版心底纹"}</h2>
-        <span className="mono">正文已隐藏，只编辑底纹图层</span>
+        <h2>{title}</h2>
+        <span className="mono">正文已隐藏，只编辑整张纸的底纹图层</span>
       </div>
 
       <div className="backdrop-add">
@@ -1166,7 +1245,7 @@ function BackdropEditor({
 
       {elements.length === 0 ? (
         <div className="group-empty">
-          当前版面还没有底纹元素。添加图片或文字后，可在画布上直接拖动定位。
+          这张纸还没有底纹元素。添加图片或文字后，可在画布上直接拖动定位，跨折线放置也可以。
         </div>
       ) : (
         <div className="backdrop-list">
@@ -1202,6 +1281,44 @@ function BackdropEditor({
             {numberField("宽 (mm)", "w_mm", element.w_mm)}
             {element.kind === "image" && numberField("高 (mm)", "h_mm", element.h_mm)}
           </div>
+          <label className="field">
+            <span>透明度</span>
+            <div className="backdrop-opacity">
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={Math.round((element.opacity ?? 1) * 100)}
+                onChange={(event) =>
+                  update((el) => ({
+                    ...el,
+                    opacity: Number(event.target.value) / 100,
+                  }))
+                }
+              />
+              <span className="mono">{Math.round((element.opacity ?? 1) * 100)}%</span>
+            </div>
+          </label>
+          <label className="field">
+            <span>倾斜 (°)</span>
+            <div className="backdrop-opacity">
+              <input
+                type="range"
+                min={-180}
+                max={180}
+                step={1}
+                value={Math.round(element.rotate_deg ?? 0)}
+                onChange={(event) =>
+                  update((el) => ({
+                    ...el,
+                    rotate_deg: Number(event.target.value),
+                  }))
+                }
+              />
+              <span className="mono">{Math.round(element.rotate_deg ?? 0)}°</span>
+            </div>
+          </label>
           {element.kind === "text" ? (
             <>
               <label className="field">
@@ -1244,6 +1361,47 @@ function BackdropEditor({
                   />
                 </label>
               </div>
+              <label className="field">
+                <span>字重</span>
+                <select
+                  value={element.weight ?? 400}
+                  onChange={(event) =>
+                    update((el) =>
+                      el.kind === "text"
+                        ? { ...el, weight: Number(event.target.value) }
+                        : el,
+                    )
+                  }
+                >
+                  <option value={300}>细 300</option>
+                  <option value={400}>常规 400</option>
+                  <option value={500}>中等 500</option>
+                  <option value={700}>粗体 700</option>
+                  <option value={900}>特粗 900</option>
+                </select>
+              </label>
+              <label className="field">
+                <span>行距</span>
+                <div className="backdrop-opacity">
+                  <input
+                    type="range"
+                    min={0.9}
+                    max={2.4}
+                    step={0.05}
+                    value={element.line_height ?? 1.4}
+                    onChange={(event) =>
+                      update((el) =>
+                        el.kind === "text"
+                          ? { ...el, line_height: Number(event.target.value) }
+                          : el,
+                      )
+                    }
+                  />
+                  <span className="mono">
+                    {(element.line_height ?? 1.4).toFixed(2)}×
+                  </span>
+                </div>
+              </label>
               <div className="field">
                 <span>对齐</span>
                 <AlignPicker
@@ -1279,18 +1437,6 @@ function BackdropEditor({
     </div>
   );
 }
-
-function panelWidthFormat(panel: Panel): Format {
-  return {
-    kind: "Leaflet",
-    trim_w_mm: panel.w_mm,
-    trim_h_mm: panel.h_mm && panel.h_mm > 0 ? panel.h_mm : panel.w_mm,
-    bleed_mm: 0,
-    paper_gsm: 0,
-    fold: { name: "", panels: [panel], hinges: [] },
-  };
-}
-
 
 function BlockFields({
   block,

@@ -13,7 +13,7 @@ import {
   type FormatCategory,
 } from "../formats";
 import { compensationMm } from "../workspace";
-import FormatDiagram from "./FormatDiagram";
+import FormatDiagramLive from "./FormatDiagramLive";
 
 export default function FormatDialog({
   format,
@@ -43,6 +43,7 @@ export default function FormatDialog({
   const [pages, setPages] = useState(format.pages ?? 8);
   const [presetName, setPresetName] = useState("");
   const [saved, setSaved] = useState(false);
+  const [demoTick, setDemoTick] = useState(0);
 
   const spec = specByKey(specKey);
   const book = spec?.kind === "Book";
@@ -59,6 +60,7 @@ export default function FormatDialog({
     setPerFace(next.perFace?.default ?? 3);
     setPages(next.pages?.default ?? 8);
     setSaved(false);
+    setDemoTick((value) => value + 1);
   };
 
   const next = () =>
@@ -109,7 +111,10 @@ export default function FormatDialog({
               className={`format-card compact ${specKey === item.key ? "on" : ""}`}
               onClick={() => pick(item.key)}
             >
-              <FormatDiagram specKey={item.key} />
+              <FormatDiagramLive
+                specKey={item.key}
+                play={specKey === item.key ? demoTick : 0}
+              />
               <div className="format-title">
                 <strong>{item.name}</strong>
                 <em>{item.alias}</em>

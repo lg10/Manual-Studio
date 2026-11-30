@@ -159,6 +159,10 @@ export type BackdropElement =
       y_mm: number;
       w_mm: number;
       h_mm: number;
+      /** 0–1，缺省为 1 */
+      opacity?: number;
+      /** 绕中心旋转的角度（顺时针，度） */
+      rotate_deg?: number;
     }
   | {
       kind: "text";
@@ -169,10 +173,20 @@ export type BackdropElement =
       size_pt: number;
       color: string;
       align?: Align;
+      /** 0–1，缺省为 1 */
+      opacity?: number;
+      /** 字重 100–900，缺省 400 */
+      weight?: number;
+      /** 行距倍数，缺省 1.4 */
+      line_height?: number;
+      /** 绕中心旋转的角度（顺时针，度） */
+      rotate_deg?: number;
     };
 
-export interface PanelBackdrop {
-  panel_id: number;
+/** 整张纸的底纹图层：一张纸一份，元素可自由跨越折线。 */
+export interface SheetBackdrop {
+  /** 折页：0 = 外面，1 = 里面；书册：页序号（从 0 开始）。 */
+  sheet: number;
   elements: BackdropElement[];
 }
 
@@ -182,7 +196,7 @@ export interface Project {
   theme: Theme;
   panels: PanelContent[];
   assets?: Asset[];
-  backgrounds?: PanelBackdrop[];
+  backgrounds?: SheetBackdrop[];
 }
 
 /** 页面上可点击的内容元素位置（mm，相对页面左上角）。 */
@@ -257,6 +271,14 @@ export function pagePanels(format: Format): Panel[] {
   return [...format.fold.panels].sort(
     (a, b) => a.reading_index - b.reading_index,
   );
+}
+
+/** 版面所在纸面编号：折页 0/1（外面/里面），书册按阅读页序。 */
+export function sheetOf(format: Format, panel: Panel): number {
+  if (isBook(format)) {
+    return pagePanels(format).findIndex((item) => item.id === panel.id);
+  }
+  return panel.side === "Outside" ? 0 : 1;
 }
 
 export function panelTop(panel: Panel): number {

@@ -242,10 +242,11 @@ fn pt_to_mm(pt: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::blocks::{Align, Asset, BackdropElement, Block, PanelBackdrop};
+    use crate::blocks::{Align, Asset, BackdropElement, Block, SheetBackdrop};
     use crate::sample::xr20_leaflet;
 
     const TINY_PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const TINY_SVG: &str = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMCIgaGVpZ2h0PSIxMCI+PHJlY3Qgd2lkdGg9IjEwIiBoZWlnaHQ9IjEwIiBmaWxsPSIjZDk0ODBmIi8+PC9zdmc+";
 
     #[test]
     fn assets_backdrops_and_footers_render() {
@@ -254,6 +255,12 @@ mod tests {
             id: "dot-1".into(),
             name: "dot.png".into(),
             data: TINY_PNG.into(),
+            project_id: None,
+        });
+        project.assets.push(Asset {
+            id: "svg-1".into(),
+            name: "logo.svg".into(),
+            data: TINY_SVG.into(),
             project_id: None,
         });
         let cover = project
@@ -270,15 +277,17 @@ mod tests {
         }
         cover.footer = Some("XR-20 · 使用前请阅读".into());
         cover.footer_align = Align::Center;
-        project.backgrounds.push(PanelBackdrop {
-            panel_id: 0,
+        project.backgrounds.push(SheetBackdrop {
+            sheet: 0,
             elements: vec![
                 BackdropElement::Image {
-                    asset_id: "dot-1".into(),
+                    asset_id: "svg-1".into(),
                     x_mm: 0.0,
                     y_mm: 0.0,
                     w_mm: 40.0,
                     h_mm: 20.0,
+                    opacity: 0.5,
+                    rotate_deg: 12.0,
                 },
                 BackdropElement::Text {
                     text: "底纹".into(),
@@ -288,21 +297,42 @@ mod tests {
                     size_pt: 10.0,
                     color: "#2f4858".into(),
                     align: Align::Center,
+                    opacity: 0.8,
+                    weight: 700,
+                    line_height: 1.6,
+                    rotate_deg: -6.0,
                 },
             ],
         });
 
         let digital = compile(&project, RenderMode::Digital).unwrap();
         assert_eq!(page_count(&digital), 2);
+        let digital_src = typst_source(&project, RenderMode::Digital);
+        assert!(digital_src.contains("工作温度"), "数字版应包含正文");
+        assert!(digital_src.contains("/assets/svg-1.svg"), "SVG 资源应写入排版");
         assert!(
-            typst_source(&project, RenderMode::Digital).contains("工作温度"),
-            "数字版应包含正文"
+            digital_src.contains("block(width: 297.00mm, height: 210.00mm, clip: true)"),
+            "底纹应按整张纸裁剪输出"
+        );
+        assert!(digital_src.contains("rgb(\"#2f4858cc\")"), "底纹文字应带透明度");
+        assert!(
+            digital_src.contains("rotate(12.0deg, origin: center, image("),
+            "底纹图片应支持倾斜"
+        );
+        assert!(
+            digital_src.contains("rotate(-6.0deg, origin: center, block(width: 50.00mm,"),
+            "底纹文字应支持倾斜"
+        );
+        assert!(digital_src.contains("weight: 700"), "底纹文字应输出字重");
+        assert!(
+            digital_src.contains("#set par(leading: 6.00pt)"),
+            "底纹文字行距应换算成 Typst leading"
         );
         let backdrop = compile(&project, RenderMode::Backdrop).unwrap();
         assert_eq!(page_count(&backdrop), 2);
         let backdrop_src = typst_source(&project, RenderMode::Backdrop);
         assert!(!backdrop_src.contains("工作温度"), "底纹模式应隐藏正文");
-        assert!(backdrop_src.contains("底纹"), "底纹模式应保留底纹元素");
+        assert!(!backdrop_src.contains("底纹"), "底纹元素由画布覆盖层绘制，样张不重复输出");
         let hits = panel_hits(&project, &digital);
         assert!(hits.iter().any(|hit| hit.kind == "heading"));
     }

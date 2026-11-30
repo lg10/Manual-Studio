@@ -7,13 +7,14 @@ import type {
   Format,
   Hinge,
   Panel,
-  PanelBackdrop,
   PanelContent,
   PanelRole,
   Project,
+  SheetBackdrop,
   Side,
   Theme,
 } from "./types";
+import { isBook, pagePanels } from "./types";
 
 export interface StoredProject {
   id: string;
@@ -428,25 +429,15 @@ export function applyFormat(project: Project, format: Format): Project {
   }
 
   const panels: PanelContent[] = [];
-  const backgrounds: PanelBackdrop[] = [];
-  const oldBackgrounds = project.backgrounds ?? [];
   for (const panel of format.fold.panels) {
     let previous: PanelContent | undefined;
-    let previousPanel: Panel | undefined;
     if (oldKind === "Book" || newKind === "Book") {
       previous = byReading.get(panel.reading_index);
-      previousPanel = oldPanels.find(
-        (item) => item.reading_index === panel.reading_index,
-      );
     } else if (oldKind === "CFold" && newKind === "CFold") {
       previous = byRole.get(panel.role);
-      previousPanel = oldPanels.find((item) => item.role === panel.role);
     } else {
       const key = `${panel.side}:${ordinalOf(format.fold.panels, panel)}`;
       previous = byPos.get(key);
-      previousPanel = oldPanels.find(
-        (item) => `${item.side}:${ordinalOf(oldPanels, item)}` === key,
-      );
     }
     panels.push({
       panel_id: panel.id,
@@ -457,13 +448,12 @@ export function applyFormat(project: Project, format: Format): Project {
       footer_align: previous?.footer_align ?? "left",
       blocks: previous?.blocks ?? [],
     });
-    const backdrop = previousPanel
-      ? oldBackgrounds.find((item) => item.panel_id === previousPanel.id)
-      : undefined;
-    if (backdrop && backdrop.elements.length > 0) {
-      backgrounds.push({ panel_id: panel.id, elements: backdrop.elements });
-    }
   }
+  // 底纹按整张纸保留：折页外面/里面各一份，书册按页序；版式变化后仍留在原纸面。
+  const sheetCount = newKind === "Book" ? format.fold.panels.length : 2;
+  const backgrounds = (project.backgrounds ?? [])
+    .filter((backdrop) => backdrop.sheet < sheetCount && backdrop.elements.length > 0)
+    .map((backdrop) => ({ sheet: backdrop.sheet, elements: backdrop.elements }));
   return { ...project, format, panels, backgrounds };
 }
 
@@ -560,16 +550,59 @@ function normalizeContent(content: PanelContent): PanelContent {
   };
 }
 
+/**
+ * 底纹按整张纸存放。旧数据按版面保存，载入时按版面位置折算到纸面坐标
+ * （`sheet_x = panel.x_mm + x_mm`），同一纸面的多份底纹合并成一层。
+ */
+function normalizeBackdrops(project: Project, format: Format): SheetBackdrop[] {
+  const raw = (project.backgrounds ?? []) as unknown as Array<
+    Partial<SheetBackdrop> & { panel_id?: number; elements?: BackdropElement[] }
+  >;
+  const merged = new Map<number, BackdropElement[]>();
+  for (const item of raw) {
+    if (!item) continue;
+    const elements = item.elements ?? [];
+    if (elements.length === 0) continue;
+    let sheet = typeof item.sheet === "number" ? item.sheet : -1;
+    let dx = 0;
+    let dy = 0;
+    if (sheet < 0 && typeof item.panel_id === "number") {
+      const panel = format.fold.panels.find((p) => p.id === item.panel_id);
+      if (!panel) continue;
+      sheet = isBook(format)
+        ? pagePanels(format).findIndex((p) => p.id === panel.id)
+        : panel.side === "Outside"
+          ? 0
+          : 1;
+      dx = panel.x_mm;
+      dy = panel.y_mm ?? 0;
+    }
+    if (sheet < 0) continue;
+    const round = (value: number) => Math.round(value * 10) / 10;
+    merged.set(
+      sheet,
+      (merged.get(sheet) ?? []).concat(
+        elements.map((element) => ({
+          ...element,
+          x_mm: round(element.x_mm + dx),
+          y_mm: round(element.y_mm + dy),
+        })),
+      ),
+    );
+  }
+  return [...merged.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([sheet, elements]) => ({ sheet, elements }));
+}
+
 function normalizeProject(project: Project): Project {
+  const format = normalizeFormat(project.format);
   return {
     ...project,
-    format: normalizeFormat(project.format),
+    format,
     panels: (project.panels ?? []).map(normalizeContent),
     assets: project.assets ?? [],
-    backgrounds: (project.backgrounds ?? []).map((backdrop) => ({
-      ...backdrop,
-      elements: (backdrop.elements ?? []) as BackdropElement[],
-    })),
+    backgrounds: normalizeBackdrops(project, format),
   };
 }
 

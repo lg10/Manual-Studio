@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::blocks::{Asset, PanelBackdrop, PanelContent};
+use crate::blocks::{Asset, PanelContent, SheetBackdrop};
 use crate::theme::Theme;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -12,9 +12,9 @@ pub struct Project {
     /// 说明书引用的图片副本，随项目一起保存与渲染。
     #[serde(default)]
     pub assets: Vec<Asset>,
-    /// 每个版面的底纹图层。
+    /// 每张纸的底纹图层（折页分外面/里面，书册按页序）。
     #[serde(default)]
-    pub backgrounds: Vec<PanelBackdrop>,
+    pub backgrounds: Vec<SheetBackdrop>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

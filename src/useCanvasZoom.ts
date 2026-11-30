@@ -51,17 +51,20 @@ function targetAt(el: HTMLElement, selector: string, x: number, y: number): Elem
 
 /**
  * 画布缩放：⌘/Ctrl+滚轮（及触控板捏合）缩放，缩放后保持光标下的版面位置不动。
- * `selector` 用于锚定缩放基准元素。
+ * `selector` 用于锚定缩放基准元素；`anchor: false` 时只缩放不滚动（预览需要始终居中）。
  */
 export function useCanvasZoom(
   ref: RefObject<HTMLDivElement | null>,
   zoom: number,
   onZoom: (next: number) => void,
   selector = ".sheet, .page-thumb",
+  { anchor: anchored = true }: { anchor?: boolean } = {},
 ) {
   const zoomRef = useRef(zoom);
   const onZoomRef = useRef(onZoom);
+  const anchorRef = useRef(anchored);
   const lastZoom = useRef(zoom);
+  anchorRef.current = anchored;
   const anchor = useRef<ZoomAnchor | null>(null);
   // 工具栏按钮没有指针位置，用画面中心对应的元素做锚点。
   const center = useRef<{ zoom: number; target: Element | null; rect: DOMRect | null }>({
@@ -86,8 +89,10 @@ export function useCanvasZoom(
     let gestureAt = 0;
 
     const zoomAt = (x: number, y: number, next: number) => {
-      const target = targetAt(el, selector, x, y);
-      anchor.current = target ? anchorAt(target, x, y) : null;
+      if (anchorRef.current) {
+        const target = targetAt(el, selector, x, y);
+        anchor.current = target ? anchorAt(target, x, y) : null;
+      }
       onZoomRef.current(next);
     };
 
@@ -110,8 +115,10 @@ export function useCanvasZoom(
         clientX: number;
         clientY: number;
       };
-      const target = targetAt(el, selector, clientX, clientY);
-      anchor.current = target ? anchorAt(target, clientX, clientY) : null;
+      if (anchorRef.current) {
+        const target = targetAt(el, selector, clientX, clientY);
+        anchor.current = target ? anchorAt(target, clientX, clientY) : null;
+      }
     };
     const handleGestureChange = (event: Event) => {
       event.preventDefault();
@@ -147,6 +154,7 @@ export function useCanvasZoom(
     const previous = lastZoom.current;
     if (!el || previous === zoom) return;
     lastZoom.current = zoom;
+    if (!anchorRef.current) return;
     const spot = anchor.current;
     anchor.current = null;
     if (spot) {
@@ -178,7 +186,7 @@ export function useCanvasZoom(
 
   useEffect(() => {
     const el = ref.current;
-    if (!el) return;
+    if (!el || !anchorRef.current) return;
     const id = requestAnimationFrame(() => {
       const rect = el.getBoundingClientRect();
       const target = targetAt(

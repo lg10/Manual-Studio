@@ -37,7 +37,19 @@ impl PanelContent {
     }
 }
 
-/// 底纹元素：坐标相对版面左上角（mm），渲染时换算到内容区内边距。
+fn full_opacity() -> f32 {
+    1.0
+}
+
+fn default_weight() -> u16 {
+    400
+}
+
+fn default_line_height() -> f32 {
+    1.4
+}
+
+/// 底纹元素：坐标相对纸面左上角（mm），可跨折线，超出纸面的部分被裁掉。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum BackdropElement {
@@ -47,6 +59,11 @@ pub enum BackdropElement {
         y_mm: f32,
         w_mm: f32,
         h_mm: f32,
+        #[serde(default = "full_opacity")]
+        opacity: f32,
+        /// 绕元素中心顺时针旋转的角度（度）。
+        #[serde(default)]
+        rotate_deg: f32,
     },
     Text {
         text: String,
@@ -57,12 +74,24 @@ pub enum BackdropElement {
         color: String,
         #[serde(default)]
         align: Align,
+        #[serde(default = "full_opacity")]
+        opacity: f32,
+        #[serde(default = "default_weight")]
+        weight: u16,
+        /// 行距倍数（相对字号），1.4 表示行高为 1.4 倍字号。
+        #[serde(default = "default_line_height")]
+        line_height: f32,
+        /// 绕元素中心顺时针旋转的角度（度）。
+        #[serde(default)]
+        rotate_deg: f32,
     },
 }
 
+/// 整张纸的底纹图层：一张纸一份，元素可自由跨越折线。
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PanelBackdrop {
-    pub panel_id: u8,
+pub struct SheetBackdrop {
+    /// 折页：0 = 外面，1 = 里面；书册：页序号（从 0 开始）。
+    pub sheet: u32,
     #[serde(default)]
     pub elements: Vec<BackdropElement>,
 }
@@ -86,6 +115,8 @@ impl Asset {
             "image/png" => "png",
             "image/jpeg" | "image/jpg" => "jpg",
             "image/webp" => "webp",
+            "image/gif" => "gif",
+            "image/svg+xml" => "svg",
             _ => return None,
         };
         let safe: String = self

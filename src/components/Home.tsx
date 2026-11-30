@@ -30,6 +30,7 @@ import {
   type Workspace,
 } from "../workspace";
 import FormatDiagram from "./FormatDiagram";
+import FormatDiagramLive from "./FormatDiagramLive";
 import AssetLibrary from "./AssetLibrary";
 import WindowControls from "./WindowControls";
 import logo from "../assets/maulogo.png";
@@ -74,6 +75,8 @@ export default function Home({
     onConfirm: () => void;
   } | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  // 记录最近一次点选的版式，选中卡片据此播一次折叠演示。
+  const [demo, setDemo] = useState({ id: "", tick: 0 });
 
   const trash = workspace.trash ?? [];
 
@@ -102,6 +105,9 @@ export default function Home({
     });
   };
 
+  const playDemo = (id: string) =>
+    setDemo((prev) => ({ id, tick: prev.tick + 1 }));
+
   const pickSpec = (spec: FormatSpec) => {
     if (!draft) return;
     const dims = draftForSpec(spec);
@@ -112,6 +118,7 @@ export default function Home({
       presetId: "",
       ...dims,
     });
+    playDemo(spec.key);
   };
 
   const pickPreset = (presetId: string) => {
@@ -128,6 +135,7 @@ export default function Home({
       gsm: item.format.paper_gsm,
       bleed: item.format.bleed_mm,
     });
+    playDemo(`preset:${presetId}`);
   };
 
   const changeTab = (tab: Tab) => {
@@ -479,7 +487,14 @@ export default function Home({
                             className={`format-card ${draft.presetId === item.id ? "on" : ""}`}
                             onClick={() => pickPreset(item.id)}
                           >
-                            {specItem && <FormatDiagram specKey={specItem.key} />}
+                            {specItem && (
+                              <FormatDiagramLive
+                                specKey={specItem.key}
+                                play={
+                                  demo.id === `preset:${item.id}` ? demo.tick : 0
+                                }
+                              />
+                            )}
                             <strong>{item.name}</strong>
                             <span className="format-alias">
                               {item.format.fold.name} · {item.format.trim_w_mm}×
@@ -498,7 +513,10 @@ export default function Home({
                         className={`format-card ${draft.specKey === item.key ? "on" : ""}`}
                         onClick={() => pickSpec(item)}
                       >
-                        <FormatDiagram specKey={item.key} />
+                        <FormatDiagramLive
+                          specKey={item.key}
+                          play={demo.id === item.key ? demo.tick : 0}
+                        />
                         <div className="format-title">
                           <strong>{item.name}</strong>
                           <em>{item.alias}</em>

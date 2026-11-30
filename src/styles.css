@@ -45,6 +45,7 @@
   --diagram-fill: rgba(236, 233, 227, 0.035);
   --diagram-stroke: rgba(236, 233, 227, 0.34);
   --diagram-fold: rgba(236, 233, 227, 0.42);
+  --diagram-paper: #22252a;
   --loading-bg: rgba(21, 23, 26, 0.9);
   --loading-ink: #d6d2ca;
   --loader-bg: radial-gradient(circle at 50% 42%, #191b1f 0%, #0d0e10 68%);
@@ -112,6 +113,7 @@
     --diagram-fill: rgba(30, 30, 34, 0.04);
     --diagram-stroke: rgba(30, 30, 34, 0.35);
     --diagram-fold: rgba(30, 30, 34, 0.4);
+    --diagram-paper: #ffffff;
     --loading-bg: rgba(255, 255, 255, 0.94);
     --loading-ink: #5b5b61;
     --loader-bg: radial-gradient(circle at 50% 42%, #ffffff 0%, #f2f2f3 68%);
@@ -125,7 +127,8 @@
     --paper-shadow: 0 1px 2px rgba(22, 22, 26, 0.06), 0 10px 26px rgba(22, 22, 26, 0.08);
     --paper-shadow-soft: 0 1px 2px rgba(22, 22, 26, 0.06), 0 8px 22px rgba(189, 65, 14, 0.12);
     --thumb-shadow: 0 1px 2px rgba(22, 22, 26, 0.06), 0 6px 16px rgba(22, 22, 26, 0.08);
-    --preview-bg: radial-gradient(circle at 50% 12%, #fbf5ef 0%, #f3efeb 52%, #e9e5e2 100%);
+    /* 白天模式用中性冷灰底，白色纸张才立得出来 */
+    --preview-bg: radial-gradient(circle at 50% 8%, #e9edf3 0%, #dbe0e8 55%, #c9cfd9 100%);
   }
 }
 
@@ -463,6 +466,7 @@ button:disabled {
 }
 
 .stage {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -592,6 +596,11 @@ button:disabled {
   opacity: 1;
 }
 
+/* 缩到很小时面板名胶囊会盖住整张画板，收起文字，选中仍由描边表示。 */
+.sheet-wrap.compact .sheet .hit span {
+  display: none;
+}
+
 .sheet .hit.active {
   border: 2px solid var(--accent);
   background: rgba(255, 107, 53, 0.05);
@@ -652,6 +661,67 @@ button:disabled {
 
 .face-side.reverse {
   transform: rotateY(180deg);
+}
+
+/* 纸张侧边：4 条窄面带一定厚度，倾斜或叠起时能看出这是一摞纸 */
+.fold-face {
+  --paper-t: 2px;
+}
+
+.paper-edge {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+  backface-visibility: visible;
+  background: linear-gradient(180deg, #f8f4ea, #d2c9b9);
+}
+
+.paper-edge.top,
+.paper-edge.bottom {
+  left: 0;
+  right: 0;
+  height: var(--paper-t);
+}
+
+.paper-edge.top {
+  top: calc(var(--paper-t) * -1);
+  transform-origin: 50% 100%;
+  transform: rotateX(90deg);
+}
+
+.paper-edge.bottom {
+  bottom: calc(var(--paper-t) * -1);
+  transform-origin: 50% 0%;
+  transform: rotateX(-90deg);
+}
+
+.paper-edge.left,
+.paper-edge.right {
+  top: 0;
+  bottom: 0;
+  width: var(--paper-t);
+}
+
+.paper-edge.left {
+  left: calc(var(--paper-t) * -1);
+  transform-origin: 100% 50%;
+  transform: rotateY(-90deg);
+}
+
+.paper-edge.right {
+  right: calc(var(--paper-t) * -1);
+  transform-origin: 0% 50%;
+  transform: rotateY(90deg);
+}
+
+/* 随折叠角度变化的明暗，让翻纸过程有光影而不是死板地转 */
+.face-shade {
+  position: absolute;
+  inset: 0;
+  background: #1a120a;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 90ms linear;
 }
 
 .fold-controls {
@@ -1441,11 +1511,16 @@ button.ghost.danger-ghost {
 .sheet-head {
   width: min(100%, 980px);
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 12px;
+  gap: 4px 12px;
   color: var(--muted);
   font-size: 11px;
   letter-spacing: 0.03em;
+}
+
+.sheet-head span {
+  white-space: nowrap;
 }
 
 .panel-mark {
@@ -1481,28 +1556,61 @@ button.ghost.danger-ghost {
 
 /* ===== 3D 预览 ===== */
 .preview-wrap {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) auto auto auto auto;
+  justify-items: center;
   align-items: center;
-  gap: 14px;
+  column-gap: 12px;
+  row-gap: 14px;
   padding: 0 20px 18px;
   background: var(--preview-bg);
 }
 
-/* 只有样张区域随缩放滚动，进度条与说明保持固定 */
+.preview-wrap > .preview-scroll {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: stretch;
+  justify-self: stretch;
+  min-width: 0;
+  min-height: 0;
+}
+
+.preview-wrap > .orbit-controls {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.preview-wrap > .orbit-hint {
+  grid-column: 1;
+  grid-row: 3;
+}
+
+.preview-wrap > .fold-controls {
+  grid-column: 1;
+  grid-row: 4;
+}
+
+.preview-wrap > .fold-note {
+  grid-column: 1;
+  grid-row: 5;
+}
+
+/* 只有样张区域随缩放变化；放大后不出现滚动条，始终以画布中心裁切 */
 .preview-scroll {
   flex: 1;
   min-height: 0;
   width: 100%;
-  overflow: auto;
+  overflow: hidden;
   overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  align-items: safe center;
-  justify-content: safe center;
+  align-items: center;
+  justify-content: center;
   padding: 20px 0 4px;
 }
 
@@ -1526,13 +1634,9 @@ button.ghost.danger-ghost {
   transform-style: preserve-3d;
 }
 
-.closed-card {
-  position: absolute;
-  top: 0;
-  left: 0;
-  transform: translateZ(1px);
+/* 居中偏移层：折叠过程中把可视内容推回画面中心，旋转轴始终在中点 */
+.orbit-body {
   transform-style: preserve-3d;
-  pointer-events: none;
 }
 
 .orbit-hint {
@@ -1575,10 +1679,130 @@ button.ghost.danger-ghost {
   background: var(--control);
 }
 
-.orbit-controls input[type="range"] {
+/* 圆点进度条：中点为 0°，两端 ±360° */
+.angle-bar {
+  position: relative;
   flex: 1;
+  min-width: 80px;
+  height: 22px;
+  cursor: pointer;
+  touch-action: none;
+  outline: none;
+}
+
+.angle-bar.vertical {
+  flex: 1;
+  width: 22px;
   min-width: 0;
-  accent-color: var(--accent);
+  min-height: 0;
+  height: auto;
+}
+
+.angle-track,
+.angle-fill,
+.angle-notch,
+.angle-thumb {
+  position: absolute;
+}
+
+.angle-track {
+  border-radius: 999px;
+  background: var(--line-strong);
+}
+
+.angle-bar.horizontal .angle-track {
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 4px;
+  transform: translateY(-50%);
+}
+
+.angle-bar.vertical .angle-track {
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 4px;
+  transform: translateX(-50%);
+}
+
+.angle-fill {
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.angle-bar.horizontal .angle-fill {
+  top: 50%;
+  height: 4px;
+  transform: translateY(-50%);
+}
+
+.angle-bar.vertical .angle-fill {
+  left: 50%;
+  width: 4px;
+  transform: translateX(-50%);
+}
+
+.angle-notch {
+  background: var(--muted);
+}
+
+.angle-bar.horizontal .angle-notch {
+  left: 50%;
+  top: 3px;
+  bottom: 3px;
+  width: 1px;
+}
+
+.angle-bar.vertical .angle-notch {
+  top: 50%;
+  left: 3px;
+  right: 3px;
+  height: 1px;
+}
+
+.angle-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--panel);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  transform: translate(-50%, -50%);
+}
+
+.angle-bar:focus-visible .angle-thumb {
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* 俯仰进度条竖在预览右侧，与样张同高，不压住下方控件 */
+.angle-pitch-panel {
+  grid-column: 2;
+  grid-row: 1;
+  z-index: 3;
+  height: min(380px, 100%);
+  min-height: 0;
+  align-self: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 5px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--soft-chip);
+  backdrop-filter: blur(8px);
+}
+
+.angle-pitch-panel .orbit-axis {
+  font-size: 10px;
+}
+
+.angle-pitch-panel .mono {
+  width: auto;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
 }
 
 .orbit-controls .mono {
@@ -1730,6 +1954,104 @@ button.ghost.danger-ghost {
   }
 }
 
+/* ===== Logo 加载动画 ===== */
+.logo-loader {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: var(--logo-size, 36px);
+  height: var(--logo-size, 36px);
+  flex: none;
+  isolation: isolate;
+}
+
+/* 图标背后的暖色微光，随呼吸一起明暗，让加载状态“活着”但不抢眼 */
+.logo-loader::before {
+  content: "";
+  position: absolute;
+  inset: -30%;
+  border-radius: 50%;
+  background: radial-gradient(
+    closest-side,
+    color-mix(in srgb, var(--accent) 32%, transparent),
+    transparent 74%
+  );
+  filter: blur(4px);
+  opacity: 0.45;
+  animation: logo-glow 2.6s ease-in-out infinite;
+}
+
+.logo-loader-mark {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 23%;
+  box-shadow: 0 10px 22px rgba(196, 71, 20, 0.24);
+  animation: logo-breathe 2.6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+/* 图标表面高度上的圆角裁切层，只放一道斜向高光 */
+.logo-loader-sheen {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 23%;
+  pointer-events: none;
+}
+
+.logo-loader-sheen::after {
+  content: "";
+  position: absolute;
+  top: -45%;
+  bottom: -45%;
+  left: 0;
+  width: 40%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.62) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  transform: rotate(14deg) translateX(-260%);
+  animation: logo-sweep 2.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation-delay: 0.15s;
+}
+
+@keyframes logo-glow {
+  0%,
+  100% {
+    opacity: 0.4;
+    transform: scale(0.94);
+  }
+  50% {
+    opacity: 0.75;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes logo-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.035);
+  }
+}
+
+/* 高光在前 55% 扫过图标，后段停在场外，形成“扫一下、歇一会”的节奏 */
+@keyframes logo-sweep {
+  0% {
+    transform: rotate(14deg) translateX(-260%);
+  }
+  55% {
+    transform: rotate(14deg) translateX(340%);
+  }
+  100% {
+    transform: rotate(14deg) translateX(340%);
+  }
+}
+
 .sheet.is-loading {
   animation: sheet-pulse 1.6s ease-in-out infinite;
 }
@@ -1795,6 +2117,60 @@ button.ghost.danger-ghost {
 .preview-loading span:last-child {
   font-size: 11px;
   color: var(--muted);
+}
+
+/* ===== 切换编辑 / 底纹 / 预览时的加载遮罩 ===== */
+.stage-switching {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  background: var(--loading-bg);
+  color: var(--loading-ink);
+  pointer-events: none;
+  animation: stage-switch-in 200ms ease-out;
+}
+
+/* 样张就绪后遮罩淡出，新画面是“浮出来”的而不是硬切 */
+.stage-switching.is-leaving {
+  animation: stage-switch-out 300ms ease forwards;
+}
+
+.stage-switching-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+}
+
+.stage-switching-copy strong {
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.stage-switching-copy span {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+@keyframes stage-switch-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes stage-switch-out {
+  to {
+    opacity: 0;
+  }
 }
 
 /* ===== 进入编辑器全屏加载 ===== */
@@ -2014,6 +2390,81 @@ button.ghost.danger-ghost {
 
 .format-card.compact .format-diagram {
   height: 62px;
+}
+
+/* ===== 版式选中演示：折叠一次后恢复静态示意图 ===== */
+.format-live {
+  position: relative;
+  display: block;
+}
+
+.fold-demo {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.fold-demo-box {
+  position: relative;
+  transform-style: preserve-3d;
+}
+
+/* 只盖住纸面本身：示意图下方的文字标注在播放时保持可见 */
+.fold-demo-backdrop {
+  position: absolute;
+  border-radius: 4px;
+  background: var(--diagram-bg);
+  z-index: 0;
+}
+
+.fold-demo-scene {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+}
+
+.fold-demo-cell,
+.fold-demo-hinge,
+.fold-demo-group {
+  position: absolute;
+  transform-style: preserve-3d;
+}
+
+.fold-demo-face {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.fold-demo-canvas {
+  position: absolute;
+}
+
+.format-live .fold-demo .format-diagram {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  background: transparent;
+}
+
+.fold-demo-back {
+  position: absolute;
+  inset: 0;
+  border-radius: 3px;
+  border: 1px solid var(--diagram-stroke);
+  background: var(--diagram-paper);
+  box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.14);
+  transform: rotateY(180deg);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
 }
 
 .format-title {
@@ -2790,7 +3241,18 @@ button.ghost.danger-ghost {
   flex: none;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  /* 3D 预览的平移补偿要用它把屏幕像素换算回本地像素 */
+  position: relative;
+}
+
+.preview-frame-probe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* ===== 页眉页脚对齐 ===== */
@@ -3041,8 +3503,10 @@ button.ghost.danger-ghost {
 }
 
 /* ===== 底纹编辑 ===== */
+/* 一整张纸一层底纹，元素可跨折线；只裁纸边。 */
 .backdrop-layer {
   position: absolute;
+  inset: 0;
   z-index: 4;
   pointer-events: none;
 }
@@ -3052,6 +3516,8 @@ button.ghost.danger-ghost {
   inset: 0;
   container-type: inline-size;
   pointer-events: auto;
+  /* 底纹只显示在纸张内：超出画板的部分裁掉，与印刷结果一致。 */
+  overflow: hidden;
 }
 
 .backdrop-item {
@@ -3059,6 +3525,7 @@ button.ghost.danger-ghost {
   cursor: grab;
   user-select: none;
   touch-action: none;
+  transform-origin: 50% 50%;
 }
 
 .backdrop-item:active {
@@ -3066,6 +3533,14 @@ button.ghost.danger-ghost {
 }
 
 .backdrop-item.image {
+  border-radius: 2px;
+}
+
+/* 图片裁切放在内层，外层要留给缩放手柄 */
+.backdrop-media {
+  position: absolute;
+  inset: 0;
+  display: block;
   overflow: hidden;
   border-radius: 2px;
 }
@@ -3076,6 +3551,73 @@ button.ghost.danger-ghost {
   height: 100%;
   object-fit: cover;
   pointer-events: none;
+}
+
+/* 选中后的角部缩放手柄与顶部旋转手柄 */
+.backdrop-handle {
+  position: absolute;
+  z-index: 2;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--accent);
+  border-radius: 2px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+}
+
+.backdrop-handle.nw {
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -50%);
+  cursor: nwse-resize;
+}
+
+.backdrop-handle.ne {
+  left: 100%;
+  top: 0;
+  transform: translate(-50%, -50%);
+  cursor: nesw-resize;
+}
+
+.backdrop-handle.sw {
+  left: 0;
+  top: 100%;
+  transform: translate(-50%, -50%);
+  cursor: nesw-resize;
+}
+
+.backdrop-handle.se {
+  left: 100%;
+  top: 100%;
+  transform: translate(-50%, -50%);
+  cursor: nwse-resize;
+}
+
+.backdrop-rotate {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  top: 0;
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid var(--accent);
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+  transform: translate(-50%, -26px);
+  cursor: grab;
+}
+
+.backdrop-rotate::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  width: 1.5px;
+  height: 15px;
+  background: var(--accent);
+  opacity: 0.65;
+  transform: translateX(-50%);
 }
 
 .backdrop-item.active {
@@ -3157,6 +3699,27 @@ button.ghost.danger-ghost {
 .backdrop-fields input[type="color"] {
   height: 32px;
   padding: 2px;
+}
+
+.backdrop-opacity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.backdrop-opacity input[type="range"] {
+  flex: 1;
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  accent-color: var(--accent);
+}
+
+.backdrop-opacity .mono {
+  width: 36px;
+  text-align: right;
+  color: var(--muted);
 }
 
 /* ===== 封面 / 封底水印 ===== */
